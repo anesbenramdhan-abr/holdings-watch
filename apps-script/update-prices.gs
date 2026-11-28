@@ -1,22 +1,23 @@
 /**
- * PEA tracker – price history updater
- * -----------------------------------
- * Paste into the Google Sheet: Extensions > Apps Script.
+ * PEA tracker – Google Apps Script (bound to the spreadsheet)
+ * -----------------------------------------------------------
+ * 1. setupSpreadsheet()  : one-off, builds the tabs, formulas and initial data.
+ * 2. updatePrices()      : downloads daily closing prices (Yahoo Finance) into "Cours".
+ * 3. doGet(e)            : JSON API read by the website (deploy as a web app).
  *
- * Downloads daily closing prices (Yahoo Finance) for every ETF listed in the
- * "Actifs" tab ("Ticker Yahoo" column) plus the benchmark
- * ("Paramètres" > benchmark_yahoo), then rewrites the whole "Cours" tab.
- *
- * Why a script? GOOGLEFINANCE returns today's price, but Google blocks external
- * access to its historical data, so the website could not draw the chart.
- * This script stores the history as plain values instead.
+ * The spreadsheet itself stays private. The website only gets data through the
+ * web app, and only when it sends the API key stored in "Paramètres" > api_key.
  */
 
 // Sheet tab names (French, as displayed in the spreadsheet).
+const SHEET_TRANSACTIONS = 'Transactions';
 const SHEET_ASSETS = 'Actifs';
+const SHEET_POSITIONS = 'Positions';
 const SHEET_PRICES = 'Cours';
 const SHEET_SETTINGS = 'Paramètres';
 const BENCHMARK_COLUMN = 'BENCHMARK';
+const API_TABS = [SHEET_ASSETS, SHEET_TRANSACTIONS, SHEET_PRICES, SHEET_SETTINGS];
+const HIDDEN_SETTINGS = ['api_key'];
 
 function onOpen() {
   SpreadsheetApp.getUi()
@@ -25,6 +26,44 @@ function onOpen() {
     .addItem('Activer la mise à jour quotidienne', 'installDailyTrigger')
     .addToUi();
 }
+
+/* ======================= Web API ======================= */
+
+/** GET ?key=... → { updatedAt, tabs: { Actifs: [...], Transactions: [...], ... } } */
+function doGet(e) {
+  const settings = readSettings_();
+  const key = e && e.parameter ? e.parameter.key : '';
+  if (!settings.api_key || key !== String(settings.api_key)) {
+    return json_({ error: 'unauthorized' });
+  }
+  const ss = SpreadsheetApp.getActive();
+  const tz = ss.getSpreadsheetTimeZone();
+  const tabs = {};
+  API_TABS.forEach(name => {
+    const values = ss.getSheetByName(name).getDataRange().getValues();
+    const header = values[0].map(h => String(h).trim());
+    tabs[name] = values.slice(1)
+      .filter(row => row.some(v => v !== '' && v !== null))
+      .map(row => {
+        const obj = {};
+        header.forEach((h, i) => {
+          if (!h) return;
+          const v = row[i];
+          obj[h] = v instanceof Date ? Utilities.formatDate(v, tz, 'yyyy-MM-dd') : v;
+        });
+        return obj;
+      })
+      .filter(obj => !(name === SHEET_SETTINGS && HIDDEN_SETTINGS.includes(String(obj['Clé']))));
+  });
+  return json_({ updatedAt: new Date().toISOString(), tabs: tabs });
+}
+
+function json_(payload) {
+  return ContentService.createTextOutput(JSON.stringify(payload))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+/* ======================= Prices ======================= */
 
 /** Reads the settings tab as a { key: value } object. */
 function readSettings_() {
@@ -70,7 +109,7 @@ function fetchYahooCloses_(ticker, startDate) {
   return out;
 }
 
-/** Entry point: rebuilds the prices tab. */
+/** Rebuilds the prices tab from Yahoo Finance. */
 function updatePrices() {
   const ss = SpreadsheetApp.getActive();
   const settings = readSettings_();
@@ -129,4 +168,113 @@ function installDailyTrigger() {
     .forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('updatePrices').timeBased().everyDays(1).atHour(19).create();
   SpreadsheetApp.getActive().toast('Mise à jour quotidienne activée (vers 19 h).', 'Suivi PEA', 5);
+}
+
+/* ======================= One-off setup ======================= */
+
+/** Builds every tab with headers, formulas, formats and the initial portfolio data. */
+function setupSpreadsheet() {
+  const ss = SpreadsheetApp.getActive();
+  ss.rename('Suivi PEA – ETFs');
+  // Formulas below use US syntax (commas): write them in en_US, then switch to fr_FR.
+  ss.setSpreadsheetLocale('en_US');
+  ss.setSpreadsheetTimeZone('Europe/Paris');
+
+  const sheetFor = (name, index) => {
+    let sh = ss.getSheetByName(name);
+    if (!sh) sh = ss.insertSheet(name, index);
+    sh.clear();
+    return sh;
+  };
+  const styleHeader = (sh, width) => {
+    sh.getRange(1, 1, 1, width).setFontWeight('bold').setFontColor('#ffffff').setBackground('#403b8c');
+    sh.setFrozenRows(1);
+  };
+
+  // Transactions: one row per executed order.
+  const tx = sheetFor(SHEET_TRANSACTIONS, 0);
+  tx.getRange(1, 1, 1, 8).setValues([['Date', 'Ticker', 'Type', 'Quantité', 'Prix unitaire (€)', 'Frais (€)', 'Montant (€)', 'Note']]);
+  // Personal transactions are entered directly in the sheet (not stored in this repository).
+  tx.getRange('G1').setFormula('={"Montant (€)";ARRAYFORMULA(IF(LEN(B2:B),IF(C2:C="Vente",-1,1)*D2:D*E2:E+F2:F,))}');
+  tx.getRange('A2:A').setNumberFormat('yyyy-mm-dd');
+  tx.getRange('E2:G').setNumberFormat('#,##0.00##');
+  tx.getRange('C2:C1000').setDataValidation(
+    SpreadsheetApp.newDataValidation().requireValueInList(['Achat', 'Vente'], true).build());
+  styleHeader(tx, 8);
+  tx.setColumnWidths(1, 7, 120);
+  tx.setColumnWidth(8, 360);
+
+  // Assets: one row per ETF, live price from GOOGLEFINANCE.
+  const assets = sheetFor(SHEET_ASSETS, 1);
+  assets.getRange(1, 1, 1, 8).setValues([['Ticker', 'Nom', 'ISIN', 'Catégorie', 'Ticker Yahoo', 'Ticker Google', 'Cours actuel (€)', 'Couleur']]);
+  // Holdings are entered directly in the sheet (not stored in this repository).
+  const livePrice = [];
+  for (let r = 2; r <= 20; r++) livePrice.push(['=IF(F' + r + '="","",IFERROR(GOOGLEFINANCE(F' + r + '),""))']);
+  assets.getRange(2, 7, livePrice.length, 1).setFormulas(livePrice).setNumberFormat('#,##0.00##');
+  styleHeader(assets, 8);
+  assets.setColumnWidth(2, 320);
+
+  // Positions: summary computed with formulas (average cost method).
+  const pos = sheetFor(SHEET_POSITIONS, 2);
+  pos.getRange(1, 1, 1, 10).setValues([['Ticker', 'Nom', 'Catégorie', 'Quantité', 'PRU (€)', 'Investi (€)', 'Cours (€)', 'Valeur (€)', '+/- value (€)', 'Rendement']]);
+  const posFormulas = [];
+  for (let r = 2; r <= 21; r++) {
+    const buys = 'SUMIFS(Transactions!D:D,Transactions!B:B,$A' + r + ',Transactions!C:C,"Achat")';
+    const sells = 'SUMIFS(Transactions!D:D,Transactions!B:B,$A' + r + ',Transactions!C:C,"Vente")';
+    const cost = 'SUMIFS(Transactions!G:G,Transactions!B:B,$A' + r + ',Transactions!C:C,"Achat")';
+    posFormulas.push([
+      '=IF(Actifs!A' + r + '="","",Actifs!A' + r + ')',
+      '=IF($A' + r + '="","",Actifs!B' + r + ')',
+      '=IF($A' + r + '="","",Actifs!D' + r + ')',
+      '=IF($A' + r + '="","",' + buys + '-' + sells + ')',
+      '=IF($A' + r + '="","",IFERROR(' + cost + '/' + buys + ',0))',
+      '=IF($A' + r + '="","",D' + r + '*E' + r + ')',
+      '=IF($A' + r + '="","",Actifs!G' + r + ')',
+      '=IF(OR($A' + r + '="",G' + r + '=""),"",D' + r + '*G' + r + ')',
+      '=IF(H' + r + '="","",H' + r + '-F' + r + ')',
+      '=IF(OR(H' + r + '="",F' + r + '=0),"",I' + r + '/F' + r + ')'
+    ]);
+  }
+  pos.getRange(2, 1, posFormulas.length, 10).setFormulas(posFormulas);
+  pos.getRange('A22').setValue('Total');
+  pos.getRange('F22:J22').setFormulas([['=SUM(F2:F21)', '', '=SUM(H2:H21)', '=SUM(I2:I21)', '=IF(F22=0,"",I22/F22)']]);
+  pos.getRange('A22:J22').setFontWeight('bold');
+  pos.getRange('E2:I22').setNumberFormat('#,##0.00');
+  pos.getRange('J2:J22').setNumberFormat('0.00%');
+  styleHeader(pos, 10);
+  pos.setColumnWidth(2, 320);
+
+  // Prices: filled by updatePrices().
+  const prices = sheetFor(SHEET_PRICES, 3);
+  prices.getRange(1, 1).setValue('Date');
+  styleHeader(prices, 1);
+
+  // Settings.
+  const settings = sheetFor(SHEET_SETTINGS, 4);
+  settings.getRange(1, 1, 7, 3).setValues([
+    ['Clé', 'Valeur', 'Description'],
+    ['titre', 'Mon PEA', 'Titre affiché sur le site'],
+    ['benchmark_nom', 'MSCI World', "Nom de l'indice de comparaison"],
+    ['benchmark_yahoo', 'CW8.PA', "Ticker Yahoo de l'indice de comparaison (ETF MSCI World coté en euros)"],
+    ['liquidites', 0, 'Solde espèces du PEA (€), à mettre à jour à la main'],
+    ['date_debut_historique', new Date(2024, 0, 1), "Date de départ de l'historique téléchargé par updatePrices"],
+    ['api_key', Utilities.getUuid(), 'Clé à saisir une fois sur le site. Ne pas partager.']
+  ]);
+  settings.getRange('B6').setNumberFormat('yyyy-mm-dd');
+  settings.getRange('B2:B7').setBackground('#fff8cc');
+  styleHeader(settings, 3);
+  settings.setColumnWidth(1, 180);
+  settings.setColumnWidth(2, 300);
+  settings.setColumnWidth(3, 460);
+
+  // Remove the default empty tab if it is still there.
+  ['Feuille 1', 'Sheet1', 'Feuille1'].forEach(n => {
+    const sh = ss.getSheetByName(n);
+    if (sh && ss.getSheets().length > 1) ss.deleteSheet(sh);
+  });
+
+  SpreadsheetApp.flush();
+  ss.setSpreadsheetLocale('fr_FR');
+
+  updatePrices();
 }
