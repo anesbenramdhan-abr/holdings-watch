@@ -69,6 +69,18 @@ const KEY_STORAGE = 'pea-tracker.api-key';
   .lg em{font-style:normal;color:var(--muted)}
   .stack{display:flex;height:10px;border-radius:99px;overflow:hidden;background:var(--bg);margin:16px 0 14px}
   .stack div{height:100%}
+  .geo-body{display:grid;grid-template-columns:220px 1fr;gap:28px;align-items:center;margin-top:18px}
+  .geo-donut{position:relative;width:200px;height:200px}
+  .geo-list{display:flex;flex-direction:column;gap:9px;max-height:330px;overflow:auto;padding-right:6px}
+  .geo-row{display:grid;grid-template-columns:minmax(120px,1.2fr) 2fr 64px 92px;gap:12px;align-items:center;font-size:13px}
+  .geo-row .bar{height:8px;border-radius:99px;background:var(--bg);overflow:hidden}
+  .geo-row .bar i{display:block;height:100%;border-radius:99px}
+  .geo-row .num{text-align:right;font-variant-numeric:tabular-nums}
+  .geo-row .eur{color:var(--muted)}
+  .geo-row .name{display:flex;align-items:center;gap:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .geo-row .name small{color:var(--dim)}
+  .geo-note{color:var(--dim);font-size:11.5px;margin-top:14px}
+  @media (max-width:760px){.geo-body{grid-template-columns:1fr}.geo-donut{margin:0 auto}.geo-row{grid-template-columns:1fr 1fr 56px 84px}}
   table{width:100%;border-collapse:collapse;margin-top:14px}
   th{color:var(--dim);font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;text-align:right;padding:10px;border-bottom:1px solid var(--border)}
   td{padding:14px 10px;border-bottom:1px solid var(--border);text-align:right;font-variant-numeric:tabular-nums}
@@ -136,6 +148,21 @@ const KEY_STORAGE = 'pea-tracker.api-key';
     </div>
   </section>
 
+  <section class="card" style="margin-bottom:16px">
+    <div class="chart-head">
+      <div><h2>Répartition géographique</h2><div class="desc">Exposition de tes ETFs par région et par pays (hors liquidités)</div></div>
+      <div class="seg" id="geo-mode">
+        <button data-geo="region" class="on">Régions</button>
+        <button data-geo="country">Pays</button>
+      </div>
+    </div>
+    <div class="geo-body">
+      <div class="geo-donut"><canvas id="geo-donut"></canvas></div>
+      <div class="geo-list" id="geo-list"></div>
+    </div>
+    <div class="geo-note" id="geo-note"></div>
+  </section>
+
   <section class="card">
     <h2>Positions</h2><div class="desc">Valeur et performance latente par ligne</div>
     <div class="table-scroll">
@@ -183,7 +210,7 @@ const toDate = v => v instanceof Date ? v : (v ? new Date(String(v).slice(0,10)+
 
 async function loadSheet(){
   const tabs = await fetchTabs();
-  const [actifs, tx, cours, params] = ['Actifs','Transactions','Cours','Paramètres'].map(n => tabs[n] || []);
+  const [actifs, tx, cours, params, expo] = ['Actifs','Transactions','Cours','Paramètres','Expositions'].map(n => tabs[n] || []);
   const P = {}; params.forEach(r => { if(r['Clé']) P[String(r['Clé']).trim()] = r['Valeur']; });
   const assets = actifs.filter(a => a.Ticker).map((a,i) => ({
     ticker: String(a.Ticker).trim(), nom: a.Nom || a.Ticker, isin: a.ISIN || '',
@@ -202,7 +229,11 @@ async function loadSheet(){
     o.BENCH = num(r.BENCHMARK);
     return o;
   }).filter(r => r.date && !isNaN(r.date));
-  return { assets, transactions, prices,
+  const exposures = expo.filter(e => e.Ticker && e.Pays).map(e => ({
+    ticker: String(e.Ticker).trim(), country: String(e.Pays).trim(),
+    region: String(e['Région'] || 'Autres').trim(), w: num(e.Poids) || 0, source: e.Source || ''
+  }));
+  return { assets, transactions, prices, exposures,
     params: { titre: P.titre || 'Mon PEA', bench: P.benchmark_nom || 'MSCI World', cash: num(P.liquidites) || 0 } };
 }
 
@@ -227,7 +258,12 @@ function demoData(){
   ].map(([ds,t,q]) => ({date:new Date(ds+'T00:00:00Z'), ticker:t, type:'Achat', qty:q, price:px(t,ds), fees:1.99}));
   const last = prices[prices.length-1];
   assets.forEach(x => x.live = last[x.ticker]);
-  return { assets, transactions, prices, params:{titre:'Mon PEA (démo)', bench:'MSCI World', cash:5.87} };
+  const exposures = [
+    ['CW8','États-Unis','Amérique du Nord',.73],['CW8','Japon','Asie-Pacifique',.06],['CW8','Royaume-Uni','Europe',.035],
+    ['CW8','Autres pays européens','Europe',.12],['CW8','Canada','Amérique du Nord',.035],['CW8','Australie','Asie-Pacifique',.02],
+    ['PE500','États-Unis','Amérique du Nord',1]
+  ].map(([ticker,country,region,w]) => ({ticker,country,region,w,source:'démo'}));
+  return { assets, transactions, prices, exposures, params:{titre:'Mon PEA (démo)', bench:'MSCI World', cash:5.87} };
 }
 
 /* ---------- Calculations ---------- */
@@ -262,7 +298,8 @@ function compute(D){
       flow += amount(t); invested += amount(t);
     }
     const V = tickers.reduce((s,t) => s + (qty[t]||0) * (r[t]||0), 0);
-    if(idx === null){ if(V > 0) idx = 100; }
+    // Start the index from the amount actually paid, so the first day's gap vs. the close counts.
+    if(idx === null){ if(V > 0) idx = flow > 0 ? 100 * V / flow : 100; }
     else if(prevV > 0){ idx = idx * (V - flow) / prevV; }
     series.push({ date:r.date, V, invested, idx, flow, bench:r.BENCH });
     prevV = V;
@@ -299,12 +336,29 @@ function compute(D){
   const m1 = new Date(now); m1.setUTCMonth(m1.getUTCMonth()-1);
   const ytd = new Date(Date.UTC(now.getUTCFullYear(),0,1));
 
-  return { series, positions, total, cost, cash: params.cash,
+  // Geographic exposure: each position value split by its ETF's country weights.
+  const geo = { region:{}, country:{}, missing:0, sources:new Set() };
+  positions.forEach(p => {
+    const rows = (D.exposures || []).filter(e => e.ticker === p.ticker);
+    const sumW = rows.reduce((s,e) => s + e.w, 0);
+    if(!rows.length || !sumW){ geo.missing += p.value; return; }
+    rows.forEach(e => {
+      const v = p.value * e.w / sumW;
+      geo.region[e.region] = (geo.region[e.region] || 0) + v;
+      const c = geo.country[e.country] || (geo.country[e.country] = { v:0, region:e.region });
+      c.v += v;
+      if(e.source) geo.sources.add(e.source);
+    });
+  });
+  if(geo.missing > 0){ geo.region['Non renseigné'] = geo.missing; geo.country['Non renseigné'] = { v:geo.missing, region:'Non renseigné' }; }
+
+  return { series, positions, total, cost, cash: params.cash, geo,
            month: perfSince(m1), year: perfSince(ytd) };
 }
 
 /* ---------- Rendering ---------- */
-let STATE = { data:null, calc:null, mode:'bench', range:'MAX' };
+let STATE = { data:null, calc:null, mode:'bench', range:'MAX', geo:'region' };
+let geoDonut;
 let chart, donut;
 
 function render(){
@@ -327,7 +381,45 @@ function render(){
 
   renderChart();
   renderAlloc();
+  renderGeo();
   renderTable();
+}
+
+const REGION_COLORS = {
+  'Amérique du Nord':'#6c63ff', 'Europe':'#3fb68b', 'Asie-Pacifique':'#f2a541',
+  'Amérique latine':'#4cc9f0', 'Moyen-Orient & Afrique':'#ef5a6f', 'Autres':'#8a90a8', 'Non renseigné':'#3a3f57'
+};
+const regionColor = r => REGION_COLORS[r] || '#b388ff';
+
+function renderGeo(){
+  const { geo, total } = STATE.calc;
+  const tot = total || 1;
+  const byRegion = STATE.geo === 'region';
+  let items = byRegion
+    ? Object.entries(geo.region).map(([name,v]) => ({ name, v, color:regionColor(name) }))
+    : Object.entries(geo.country).map(([name,o]) => ({ name, v:o.v, color:regionColor(o.region), sub:o.region }));
+  items.sort((a,b) => b.v - a.v);
+  const max = items.length ? items[0].v : 1;
+  document.getElementById('geo-list').innerHTML = items.map(it => `
+    <div class="geo-row">
+      <div class="name"><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${it.color};flex:none"></i>${it.name}${it.sub ? ` <small>${it.sub}</small>` : ''}</div>
+      <div class="bar"><i style="width:${it.v/max*100}%;background:${it.color}"></i></div>
+      <div class="num">${nf2.format(it.v/tot*100)} %</div>
+      <div class="num eur">${eur(it.v)}</div>
+    </div>`).join('') || '<div style="color:var(--muted)">Aucune donnée d\'exposition (onglet Expositions).</div>';
+
+  // The donut always shows regions; in country mode it groups countries by region colour.
+  const donutItems = byRegion ? items : items.slice(0, 12);
+  if(geoDonut) geoDonut.destroy();
+  geoDonut = new Chart(document.getElementById('geo-donut'), {
+    type:'doughnut',
+    data:{ labels:donutItems.map(i=>i.name), datasets:[{ data:donutItems.map(i=>i.v), backgroundColor:donutItems.map(i=>i.color), borderColor:'#141726', borderWidth:2 }] },
+    options:{ cutout:'68%', plugins:{ legend:{display:false}, tooltip:{ callbacks:{ label:c => ` ${c.label} : ${nf2.format(c.parsed/tot*100)} % · ${eur(c.parsed)}` } } } }
+  });
+  const src = [...geo.sources];
+  document.getElementById('geo-note').textContent = src.length
+    ? `Poids par pays issus des fiches des indices : ${src.join(' ; ')}. Montants = valeur actuelle de chaque ligne × poids.`
+    : '';
 }
 
 function rangeStart(r){
@@ -486,6 +578,12 @@ document.getElementById('ranges').addEventListener('click', e => {
   STATE.range = b.dataset.r;
   document.querySelectorAll('#ranges button').forEach(x => x.classList.toggle('on', x===b));
   renderChart();
+});
+document.getElementById('geo-mode').addEventListener('click', e => {
+  const b = e.target.closest('button'); if(!b) return;
+  STATE.geo = b.dataset.geo;
+  document.querySelectorAll('#geo-mode button').forEach(x => x.classList.toggle('on', x===b));
+  renderGeo();
 });
 document.getElementById('refresh').addEventListener('click', load);
 load();
