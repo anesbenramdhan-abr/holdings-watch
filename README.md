@@ -1,6 +1,6 @@
 # PEA Tracker
 
-Performance dashboard for an ETF portfolio held in a French PEA, backed by a Google Sheet.
+Performance dashboard for an ETF portfolio held in a French PEA, backed by a private Google Sheet.
 
 **Live site:** https://anesbenramdhan-abr.github.io/pea-tracker/
 
@@ -9,25 +9,23 @@ Performance dashboard for an ETF portfolio held in a French PEA, backed by a Goo
 | File | Purpose |
 |---|---|
 | `index.html` | The dashboard: a single static page (Chart.js), served by GitHub Pages. |
-| `apps-script/update-prices.gs` | Google Apps Script that downloads daily closing prices into the sheet's `Cours` tab. |
+| `apps-script/update-prices.gs` | Google Apps Script bound to the sheet: setup, daily price history (Yahoo Finance) and the JSON API used by the site. |
 
 ## How it works
 
-1. The Google Sheet holds four tabs: `Actifs` (assets), `Transactions`, `Cours` (price history) and `Paramètres` (settings).
-2. `index.html` reads those tabs through Google's `gviz` JSON endpoint and computes, in the browser:
+1. The Google Sheet stays private. It holds five tabs: `Transactions`, `Actifs` (assets), `Positions`, `Cours` (price history) and `Paramètres` (settings).
+2. The Apps Script is deployed as a web app. `doGet` returns the sheet data as JSON, only when the request carries the API key stored in `Paramètres > api_key`.
+3. `index.html` asks for that key once, keeps it in the browser's `localStorage`, calls the web app and computes, in the browser:
    - portfolio value, unrealized gain/loss (average cost method),
    - 1-month and year-to-date performance (time-weighted, deposits excluded),
    - portfolio vs. MSCI World chart (base 100), allocation by asset and by class.
-3. Today's prices come from `GOOGLEFINANCE`; history comes from the Apps Script (Yahoo Finance), since Google does not expose `GOOGLEFINANCE` history outside the sheet.
+4. Today's prices come from `GOOGLEFINANCE`; history comes from `updatePrices()` (Yahoo Finance).
 
 ## Setup
 
-1. Share the Google Sheet as **Anyone with the link: Viewer**.
-2. Set the sheet ID in `CONFIG.SHEET_ID` at the top of `index.html`.
-3. In the sheet, open **Extensions > Apps Script**, paste `apps-script/update-prices.gs`, save, reload the sheet, then run **📈 PEA > Mettre à jour les cours** and **Activer la mise à jour quotidienne**.
+1. In the sheet, open **Extensions > Apps Script**, paste `apps-script/update-prices.gs` and run `setupSpreadsheet` once.
+2. **Deploy > New deployment > Web app**, execute as *Me*, access *Anyone*. Copy the `/exec` URL into `CONFIG.API_URL` in `index.html`.
+3. Open the site and enter the key from `Paramètres > api_key`.
+4. Optional: run **📈 PEA > Activer la mise à jour quotidienne** in the sheet to refresh prices every evening.
 
-If the sheet cannot be read, the page falls back to demo data and shows a warning banner.
-
-## Privacy note
-
-Anyone with the sheet link (which is in `index.html`) can read the portfolio data.
+Without a valid key, the page only shows demo data.

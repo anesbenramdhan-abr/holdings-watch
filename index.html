@@ -9,13 +9,15 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script>
 /* =========================================================
-   CONFIGURATION: the only value to edit.
-   Google Sheet ID (the part between /d/ and /edit in its URL).
-   The sheet must be shared as "Anyone with the link: Viewer".
+   CONFIGURATION
+   API_URL: URL of the Apps Script web app (Deploy > Web app).
+   The API key is never stored in this file: it is typed once on the
+   page and kept in this browser's localStorage.
    ========================================================= */
 const CONFIG = {
-  SHEET_ID: '1Bm1S6AASP83KdScKR0CmH-RUU9vza5wRbPm6FDWz8Nk',
+  API_URL: 'https://script.google.com/macros/s/AKfycbzJGJdLvr1g3QGy1vvi7EhfL77-rwYlMJ9zRriz3kv_5bAOAFrMwjf6EkzpYuNM9Zp-/exec',
 };
+const KEY_STORAGE = 'pea-tracker.api-key';
 </script>
 <style>
   :root{
@@ -144,7 +146,7 @@ const CONFIG = {
     </div>
   </section>
 
-  <footer>Données : Google Sheet « Suivi PEA », cours GOOGLEFINANCE et Yahoo Finance. Performances calculées hors liquidités, pondérées dans le temps (versements neutralisés).</footer>
+  <footer>Données : Google Sheet privé « Suivi PEA » (via Apps Script), cours GOOGLEFINANCE et Yahoo Finance. Performances calculées hors liquidités, pondérées dans le temps (versements neutralisés).</footer>
 </div>
 
 <script>
@@ -158,27 +160,18 @@ const MONTHS_FR = ['Janv','Févr','Mars','Avr','Mai','Juin','Juil','Août','Sept
 const iso = d => d.toISOString().slice(0,10);
 const PALETTE = ['#6c63ff','#3fb68b','#f2a541','#4cc9f0','#ef5a6f','#b388ff','#9ccc65','#ff8a65'];
 
-/* ---------- Google Sheet reader (gviz JSON, raw values) ---------- */
-async function readTab(name){
-  const url = `https://docs.google.com/spreadsheets/d/${CONFIG.SHEET_ID}/gviz/tq?tqx=out:json&headers=1&sheet=${encodeURIComponent(name)}&_=${Date.now()}`;
-  const txt = await (await fetch(url)).text();
-  const m = txt.match(/setResponse\(([\s\S]*)\);?\s*$/);
-  if(!m) throw new Error('Sheet non accessible (partage ?)');
-  const json = JSON.parse(m[1]);
-  if(json.status === 'error') throw new Error(json.errors?.[0]?.detailed_message || 'Erreur gviz');
-  const cols = json.table.cols.map(c => (c.label||'').trim());
-  return json.table.rows.map(r => {
-    const o = {};
-    cols.forEach((c,i) => {
-      const cell = r.c[i]; let v = cell ? cell.v : null;
-      if(typeof v === 'string'){
-        const dm = v.match(/^Date\((\d+),(\d+),(\d+)/);
-        if(dm) v = new Date(Date.UTC(+dm[1], +dm[2], +dm[3]));
-      }
-      o[c] = v;
-    });
-    return o;
-  });
+/* ---------- Data access (Apps Script web app, key-protected) ---------- */
+const getKey = () => { try { return localStorage.getItem(KEY_STORAGE) || ''; } catch(e){ return ''; } };
+const setKey = k => { try { k ? localStorage.setItem(KEY_STORAGE, k) : localStorage.removeItem(KEY_STORAGE); } catch(e){} };
+
+async function fetchTabs(){
+  const key = getKey();
+  if(!key) { const err = new Error('missing-key'); err.code = 'key'; throw err; }
+  const res = await fetch(`${CONFIG.API_URL}?key=${encodeURIComponent(key)}&_=${Date.now()}`);
+  const json = await res.json();
+  if(json.error === 'unauthorized'){ setKey(''); const err = new Error('bad-key'); err.code = 'key'; throw err; }
+  if(json.error) throw new Error(json.error);
+  return json.tabs;
 }
 const num = v => {
   if(v == null || v === '') return null;
@@ -189,8 +182,8 @@ const num = v => {
 const toDate = v => v instanceof Date ? v : (v ? new Date(String(v).slice(0,10)+'T00:00:00Z') : null);
 
 async function loadSheet(){
-  const [actifs, tx, cours, params] = await Promise.all(
-    ['Actifs','Transactions','Cours','Paramètres'].map(readTab));
+  const tabs = await fetchTabs();
+  const [actifs, tx, cours, params] = ['Actifs','Transactions','Cours','Paramètres'].map(n => tabs[n] || []);
   const P = {}; params.forEach(r => { if(r['Clé']) P[String(r['Clé']).trim()] = r['Valeur']; });
   const assets = actifs.filter(a => a.Ticker).map((a,i) => ({
     ticker: String(a.Ticker).trim(), nom: a.Nom || a.Ticker, isin: a.ISIN || '',
@@ -443,14 +436,25 @@ function renderTable(){
 }
 
 /* ---------- Bootstrap ---------- */
+function showKeyForm(message){
+  const banner = document.getElementById('banner');
+  banner.innerHTML = `${message}<form id="key-form" style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+      <input id="key-input" type="password" autocomplete="off" placeholder="Clé d'accès (onglet Paramètres > api_key)"
+        style="flex:1;min-width:220px;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:8px 10px;font:inherit">
+      <button class="btn" type="submit">Valider</button></form>`;
+  banner.style.display = 'block';
+  document.getElementById('key-form').addEventListener('submit', e => {
+    e.preventDefault(); setKey(document.getElementById('key-input').value.trim()); load();
+  });
+}
+
 async function load(){
   const banner = document.getElementById('banner');
   banner.style.display = 'none';
   let data;
   try {
-    if(!CONFIG.SHEET_ID) throw new Error('Aucun SHEET_ID configuré');
+    if(!CONFIG.API_URL) throw new Error('API_URL non configurée');
     data = await loadSheet();
-    if(!data.prices.length && !data.assets.some(a => a.live)) throw new Error('onglet Cours vide');
     if(!data.prices.length){
       banner.innerHTML = 'L\'onglet <b>Cours</b> est vide : lance <b>📈 PEA › Mettre à jour les cours</b> dans le Google Sheet pour afficher l\'historique.';
       banner.style.display = 'block';
@@ -458,8 +462,12 @@ async function load(){
   } catch(e){
     console.warn(e);
     data = demoData();
-    banner.innerHTML = `Données de démonstration affichées (${e.message}). Vérifie que le Google Sheet est partagé en lecture via le lien et que <code>CONFIG.SHEET_ID</code> est correct.`;
-    banner.style.display = 'block';
+    if(e.code === 'key'){
+      showKeyForm(e.message === 'bad-key' ? 'Clé refusée. Données de démonstration affichées.' : 'Saisis ta clé d\'accès pour afficher ton portefeuille. Données de démonstration affichées en attendant.');
+    } else {
+      banner.innerHTML = `Données de démonstration affichées (${e.message}).`;
+      banner.style.display = 'block';
+    }
   }
   STATE.data = data;
   STATE.calc = compute(data);
