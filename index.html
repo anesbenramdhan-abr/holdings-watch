@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Suivi PEA</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+/* =========================================================
+   CONFIGURATION: the only value to edit.
+   Google Sheet ID (the part between /d/ and /edit in its URL).
+   The sheet must be shared as "Anyone with the link: Viewer".
+   ========================================================= */
+const CONFIG = {
+  SHEET_ID: '1Bm1S6AASP83KdScKR0CmH-RUU9vza5wRbPm6FDWz8Nk',
+};
+</script>
+<style>
+  :root{
+    --bg:#0b0d17; --card:#141726; --card2:#191d2e; --border:#23283d;
+    --text:#eef0f7; --muted:#8a90a8; --dim:#5d637c;
+    --accent:#6c63ff; --accent-soft:rgba(108,99,255,.16);
+    --green:#3fb68b; --green-soft:rgba(63,182,139,.14);
+    --red:#ef5a6f; --red-soft:rgba(239,90,111,.14);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font-family:Manrope,system-ui,sans-serif;font-size:14px;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1280px;margin:0 auto;padding:28px 20px 48px}
+  header{display:flex;justify-content:space-between;align-items:center;margin-bottom:22px;gap:12px;flex-wrap:wrap}
+  header h1{font-size:22px;font-weight:800;letter-spacing:-.02em}
+  header .sub{color:var(--muted);font-size:13px;margin-top:2px}
+  .btn{background:var(--card);border:1px solid var(--border);color:var(--text);border-radius:10px;padding:8px 14px;font:600 13px Manrope,system-ui,sans-serif;cursor:pointer}
+  .btn:hover{border-color:var(--accent)}
+  .banner{display:none;background:rgba(255,184,77,.1);border:1px solid rgba(255,184,77,.35);color:#ffcf85;border-radius:12px;padding:12px 16px;margin-bottom:18px;font-size:13px;line-height:1.5}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:16px}
+  .kpi .top{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:13px;font-weight:500}
+  .kpi .ico{width:28px;height:28px;border-radius:8px;background:var(--accent-soft);color:#a9a4ff;display:grid;place-items:center;font-size:13px}
+  .kpi .val{font-size:26px;font-weight:700;letter-spacing:-.02em;margin:14px 0 8px}
+  .kpi .foot{color:var(--dim);font-size:12px;min-height:22px;display:flex;align-items:center}
+  .pill{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:700;padding:3px 8px;border-radius:999px}
+  .pill.up{color:var(--green);background:var(--green-soft)} .pill.down{color:var(--red);background:var(--red-soft)}
+  .grid2{display:grid;grid-template-columns:1fr 430px;gap:16px;margin-bottom:16px}
+  .card h2{font-size:15px;font-weight:700}
+  .card .desc{color:var(--muted);font-size:12.5px;margin-top:3px}
+  .chart-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+  .seg{display:inline-flex;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:3px}
+  .seg button{background:none;border:0;color:var(--muted);font:600 12.5px Manrope,system-ui,sans-serif;padding:7px 11px;border-radius:7px;cursor:pointer}
+  .seg button.on{background:var(--accent);color:#fff}
+  .ranges{margin:18px 0 14px}
+  .legend-row{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px}
+  .perf{display:flex;gap:22px;color:var(--muted);font-size:13px;align-items:baseline}
+  .perf b{font-size:16px;margin-left:6px}
+  .legend{display:flex;gap:16px;font-size:12.5px;color:var(--text)}
+  .legend span::before{content:"";display:inline-block;width:16px;height:2px;vertical-align:middle;margin-right:6px;background:var(--c)}
+  .legend span.dash::before{background:repeating-linear-gradient(90deg,var(--c) 0 4px,transparent 4px 7px)}
+  .chart-box{position:relative;height:320px}
+  .alloc{display:flex;align-items:center;gap:24px;margin:18px 0 26px}
+  .donut{position:relative;width:150px;height:150px;flex:none}
+  .donut .center{position:absolute;inset:0;display:grid;place-items:center;text-align:center;pointer-events:none}
+  .donut .center b{font-size:20px;display:block} .donut .center small{color:var(--muted);font-size:12px}
+  .lg{flex:1;display:flex;flex-direction:column;gap:10px;max-height:160px;overflow:auto}
+  .lg div{display:flex;justify-content:space-between;gap:8px;font-size:13px}
+  .lg i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;background:var(--c)}
+  .lg em{font-style:normal;color:var(--muted)}
+  .stack{display:flex;height:10px;border-radius:99px;overflow:hidden;background:var(--bg);margin:16px 0 14px}
+  .stack div{height:100%}
+  table{width:100%;border-collapse:collapse;margin-top:14px}
+  th{color:var(--dim);font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;text-align:right;padding:10px;border-bottom:1px solid var(--border)}
+  td{padding:14px 10px;border-bottom:1px solid var(--border);text-align:right;font-variant-numeric:tabular-nums}
+  tr:last-child td{border-bottom:0}
+  th:first-child,td:first-child,th:nth-child(2),td:nth-child(2){text-align:left}
+  .asset{display:flex;align-items:center;gap:12px;font-weight:600}
+  .badge{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;font-size:9.5px;font-weight:800;color:#fff;flex:none}
+  .asset small{display:block;color:var(--dim);font-weight:500;font-size:11.5px}
+  .pos{color:var(--green)} .neg{color:var(--red)}
+  .table-scroll{overflow-x:auto}
+  footer{color:var(--dim);font-size:12px;text-align:center;margin-top:28px}
+  @media (max-width:1050px){.kpis{grid-template-columns:repeat(2,1fr)}.grid2{grid-template-columns:1fr}}
+  @media (max-width:560px){.kpis{grid-template-columns:1fr}.kpi .val{font-size:22px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1 id="title">Mon PEA</h1>
+      <div class="sub" id="updated">Chargement…</div>
+    </div>
+    <button class="btn" id="refresh">↻ Actualiser</button>
+  </header>
+
+  <div class="banner" id="banner"></div>
+
+  <section class="kpis">
+    <div class="card kpi"><div class="top">Valeur du portefeuille<span class="ico">€</span></div><div class="val" id="k-val">–</div><div class="foot" id="k-val-sub"></div></div>
+    <div class="card kpi"><div class="top">+/- value<span class="ico">↗</span></div><div class="val" id="k-pv">–</div><div class="foot" id="k-pv-sub"></div></div>
+    <div class="card kpi"><div class="top">Performance mensuelle<span class="ico">▦</span></div><div class="val" id="k-m">–</div><div class="foot" id="k-m-sub"></div></div>
+    <div class="card kpi"><div class="top">Performance annuelle<span class="ico">↗</span></div><div class="val" id="k-y">–</div><div class="foot" id="k-y-sub"></div></div>
+  </section>
+
+  <section class="grid2">
+    <div class="card">
+      <div class="chart-head">
+        <div><h2 id="c-title">Portefeuille vs MSCI World</h2><div class="desc" id="c-desc">Base 100 au début de la période</div></div>
+        <div class="seg" id="mode">
+          <button data-mode="value">Valeur du portefeuille</button>
+          <button data-mode="bench" class="on" id="mode-bench">Portefeuille vs MSCI World</button>
+        </div>
+      </div>
+      <div class="seg ranges" id="ranges">
+        <button data-r="1M">1M</button><button data-r="3M">3M</button><button data-r="6M">6M</button>
+        <button data-r="1A">1A</button><button data-r="2A">2A</button><button data-r="YTD">YTD</button>
+        <button data-r="MAX" class="on">MAX</button>
+      </div>
+      <div class="legend-row">
+        <div class="perf" id="perf"></div>
+        <div class="legend" id="legend"></div>
+      </div>
+      <div class="chart-box"><canvas id="chart"></canvas></div>
+    </div>
+
+    <div class="card">
+      <h2>Allocation par actif</h2><div class="desc">Poids de chaque ligne</div>
+      <div class="alloc">
+        <div class="donut"><canvas id="donut"></canvas><div class="center"><div><b id="n-lines">0</b><small>lignes</small></div></div></div>
+        <div class="lg" id="alloc-lg"></div>
+      </div>
+      <h2>Répartition par classe</h2><div class="desc">Ventilation du portefeuille</div>
+      <div class="stack" id="stack"></div>
+      <div class="lg" id="class-lg"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Positions</h2><div class="desc">Valeur et performance latente par ligne</div>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Actif</th><th>Catégorie</th><th>Quantité</th><th>PRU</th><th>Cours</th><th>Valeur</th><th>+/- value</th><th>Rendement</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>Données : Google Sheet « Suivi PEA », cours GOOGLEFINANCE et Yahoo Finance. Performances calculées hors liquidités, pondérées dans le temps (versements neutralisés).</footer>
+</div>
+
+<script>
+/* ---------- Formatting ---------- */
+const nf2 = new Intl.NumberFormat('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2});
+const eur = v => nf2.format(v) + ' €';
+const sEur = v => (v>=0?'+':'') + eur(v);
+const pct = v => (v>=0?'+':'') + nf2.format(v*100) + ' %';
+const pill = v => `<span class="pill ${v>=0?'up':'down'}">${v>=0?'▲':'▼'} ${nf2.format(Math.abs(v*100))} %</span>`;
+const MONTHS_FR = ['Janv','Févr','Mars','Avr','Mai','Juin','Juil','Août','Sept','Oct','Nov','Déc'];
+const iso = d => d.toISOString().slice(0,10);
+const PALETTE = ['#6c63ff','#3fb68b','#f2a541','#4cc9f0','#ef5a6f','#b388ff','#9ccc65','#ff8a65'];
+
+/* ---------- Google Sheet reader (gviz JSON, raw values) ---------- */
+async function readTab(name){
+  const url = `https://docs.google.com/spreadsheets/d/${CONFIG.SHEET_ID}/gviz/tq?tqx=out:json&headers=1&sheet=${encodeURIComponent(name)}&_=${Date.now()}`;
+  const txt = await (await fetch(url)).text();
+  const m = txt.match(/setResponse\(([\s\S]*)\);?\s*$/);
+  if(!m) throw new Error('Sheet non accessible (partage ?)');
+  const json = JSON.parse(m[1]);
+  if(json.status === 'error') throw new Error(json.errors?.[0]?.detailed_message || 'Erreur gviz');
+  const cols = json.table.cols.map(c => (c.label||'').trim());
+  return json.table.rows.map(r => {
+    const o = {};
+    cols.forEach((c,i) => {
+      const cell = r.c[i]; let v = cell ? cell.v : null;
+      if(typeof v === 'string'){
+        const dm = v.match(/^Date\((\d+),(\d+),(\d+)/);
+        if(dm) v = new Date(Date.UTC(+dm[1], +dm[2], +dm[3]));
+      }
+      o[c] = v;
+    });
+    return o;
+  });
+}
+const num = v => {
+  if(v == null || v === '') return null;
+  if(typeof v === 'number') return v;
+  const s = String(v).replace(/[\s  €%]/g,'').replace(',', '.');
+  const n = parseFloat(s); return isNaN(n) ? null : n;
+};
+const toDate = v => v instanceof Date ? v : (v ? new Date(String(v).slice(0,10)+'T00:00:00Z') : null);
+
+async function loadSheet(){
+  const [actifs, tx, cours, params] = await Promise.all(
+    ['Actifs','Transactions','Cours','Paramètres'].map(readTab));
+  const P = {}; params.forEach(r => { if(r['Clé']) P[String(r['Clé']).trim()] = r['Valeur']; });
+  const assets = actifs.filter(a => a.Ticker).map((a,i) => ({
+    ticker: String(a.Ticker).trim(), nom: a.Nom || a.Ticker, isin: a.ISIN || '',
+    cat: a['Catégorie'] || 'ETF', live: num(a['Cours actuel (€)']),
+    color: a.Couleur || PALETTE[i % PALETTE.length]
+  }));
+  const transactions = tx.filter(t => t.Ticker && t.Date).map(t => ({
+    date: toDate(t.Date), ticker: String(t.Ticker).trim(),
+    type: String(t.Type||'Achat').trim().toLowerCase().startsWith('v') ? 'Vente' : 'Achat',
+    qty: num(t['Quantité'])||0, price: num(t['Prix unitaire (€)'])||0, fees: num(t['Frais (€)'])||0
+  }));
+  const tickers = assets.map(a => a.ticker);
+  const prices = cours.filter(r => r.Date instanceof Date || r.Date).map(r => {
+    const o = { date: toDate(r.Date) };
+    tickers.forEach(t => o[t] = num(r[t]));
+    o.BENCH = num(r.BENCHMARK);
+    return o;
+  }).filter(r => r.date && !isNaN(r.date));
+  return { assets, transactions, prices,
+    params: { titre: P.titre || 'Mon PEA', bench: P.benchmark_nom || 'MSCI World', cash: num(P.liquidites) || 0 } };
+}
+
+/* ---------- Demo data (used when the sheet cannot be read) ---------- */
+function demoData(){
+  let seed = 7; const rnd = () => (seed = (seed*16807) % 2147483647) / 2147483647;
+  const gauss = () => { let u=0,v=0; while(!u) u=rnd(); while(!v) v=rnd(); return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v); };
+  const assets = [
+    {ticker:'CW8', nom:'Amundi MSCI World UCITS ETF', isin:'LU1681043599', cat:'ETF', color:'#6c63ff'},
+    {ticker:'PE500', nom:'Amundi PEA S&P 500 ESG UCITS ETF', isin:'FR0013412285', cat:'ETF', color:'#3fb68b'},
+  ];
+  const start = new Date(Date.UTC(2024,8,2)), today = new Date();
+  const prices = []; let a=480, b=42, w=480;
+  for(let d=new Date(start); d<=today; d.setUTCDate(d.getUTCDate()+1)){
+    const dow = d.getUTCDay(); if(dow===0||dow===6) continue;
+    const m = gauss()*0.009; w*=1+0.00045+m; a*=1+0.00046+m+gauss()*0.0015; b*=1+0.0005+m*1.1+gauss()*0.003;
+    prices.push({date:new Date(d), CW8:+a.toFixed(2), PE500:+b.toFixed(2), BENCH:+w.toFixed(2)});
+  }
+  const px = (t, ds) => prices.find(p => iso(p.date) >= ds)[t];
+  const transactions = [
+    ['2024-09-02','CW8',20],['2024-09-02','PE500',150],['2025-03-03','CW8',10],['2025-09-01','PE500',100],['2026-03-02','CW8',5]
+  ].map(([ds,t,q]) => ({date:new Date(ds+'T00:00:00Z'), ticker:t, type:'Achat', qty:q, price:px(t,ds), fees:1.99}));
+  const last = prices[prices.length-1];
+  assets.forEach(x => x.live = last[x.ticker]);
+  return { assets, transactions, prices, params:{titre:'Mon PEA (démo)', bench:'MSCI World', cash:5.87} };
+}
+
+/* ---------- Calculations ---------- */
+function compute(D){
+  const { assets, transactions, params } = D;
+  const tickers = assets.map(a => a.ticker);
+  const prices = D.prices.slice().sort((x,y) => x.date - y.date);
+
+  // Append today's row from live GOOGLEFINANCE prices when newer than the history.
+  const todayIso = iso(new Date());
+  const lastRow = prices[prices.length-1];
+  if(assets.some(a => a.live) && (!lastRow || iso(lastRow.date) < todayIso)){
+    const r = { date: new Date(todayIso+'T00:00:00Z'), BENCH: lastRow ? lastRow.BENCH : null };
+    assets.forEach(a => r[a.ticker] = a.live || (lastRow ? lastRow[a.ticker] : null));
+    prices.push(r);
+  }
+  // Forward-fill missing prices with the last known value.
+  const lastSeen = {};
+  prices.forEach(r => { [...tickers,'BENCH'].forEach(t => { if(r[t]==null) r[t]=lastSeen[t]; else lastSeen[t]=r[t]; }); });
+
+  const txs = transactions.slice().sort((x,y) => x.date - y.date);
+  const amount = t => (t.type==='Vente' ? -1 : 1) * t.qty * t.price + t.fees;
+
+  // Daily series: market value, invested amount, time-weighted return index.
+  const qty = {}; tickers.forEach(t => qty[t]=0);
+  let k = 0, invested = 0, idx = null, prevV = 0;
+  const series = [];
+  prices.forEach(r => {
+    let flow = 0;
+    while(k < txs.length && iso(txs[k].date) <= iso(r.date)){
+      const t = txs[k++]; qty[t.ticker] = (qty[t.ticker]||0) + (t.type==='Vente'?-1:1)*t.qty;
+      flow += amount(t); invested += amount(t);
+    }
+    const V = tickers.reduce((s,t) => s + (qty[t]||0) * (r[t]||0), 0);
+    if(idx === null){ if(V > 0) idx = 100; }
+    else if(prevV > 0){ idx = idx * (V - flow) / prevV; }
+    series.push({ date:r.date, V, invested, idx, flow, bench:r.BENCH });
+    prevV = V;
+  });
+
+  // Positions (average cost method).
+  const positions = assets.map(a => {
+    const mine = txs.filter(t => t.ticker === a.ticker);
+    const buys = mine.filter(t => t.type==='Achat');
+    const bq = buys.reduce((s,t)=>s+t.qty,0), bc = buys.reduce((s,t)=>s+amount(t),0);
+    const q = mine.reduce((s,t)=>s+(t.type==='Vente'?-1:1)*t.qty,0);
+    const pru = bq ? bc/bq : 0;
+    const price = a.live || lastSeen[a.ticker] || 0;
+    const value = q * price, cost = q * pru;
+    return { ...a, q, pru, price, value, cost, pv: value - cost, perf: cost ? (value-cost)/cost : 0 };
+  }).filter(p => p.q > 0.000001).sort((x,y) => y.value - x.value);
+
+  const total = positions.reduce((s,p)=>s+p.value,0);
+  const cost = positions.reduce((s,p)=>s+p.cost,0);
+
+  // Performance over a period: gain in EUR (cash flows excluded) and TWR.
+  const live = series.filter(s => s.idx !== null);
+  const perfSince = from => {
+    if(!live.length) return { eur:0, pct:0 };
+    const end = live[live.length-1];
+    const bi = live.findLastIndex(s => s.date < from);   // last point before the period
+    const after = live.slice(bi + 1);
+    const flows = after.reduce((s,x)=>s+x.flow,0);
+    if(bi < 0) return { eur: end.V - flows, pct: end.idx/100 - 1 };   // period longer than the history
+    const base = live[bi];
+    return { eur: end.V - base.V - flows, pct: end.idx/base.idx - 1 };
+  };
+  const now = new Date();
+  const m1 = new Date(now); m1.setUTCMonth(m1.getUTCMonth()-1);
+  const ytd = new Date(Date.UTC(now.getUTCFullYear(),0,1));
+
+  return { series, positions, total, cost, cash: params.cash,
+           month: perfSince(m1), year: perfSince(ytd) };
+}
+
+/* ---------- Rendering ---------- */
+let STATE = { data:null, calc:null, mode:'bench', range:'MAX' };
+let chart, donut;
+
+function render(){
+  const { data, calc } = STATE;
+  document.getElementById('title').textContent = data.params.titre;
+  document.title = data.params.titre;
+  const bn = data.params.bench;
+  document.getElementById('mode-bench').textContent = 'Portefeuille vs ' + bn;
+
+  // KPIs
+  const val = calc.total + calc.cash, pv = calc.total - calc.cost;
+  document.getElementById('k-val').textContent = eur(val);
+  document.getElementById('k-val-sub').textContent = `${eur(calc.cost)} investis · ${eur(calc.cash)} cash`;
+  document.getElementById('k-pv').textContent = sEur(pv);
+  document.getElementById('k-pv-sub').innerHTML = pill(calc.cost ? pv/calc.cost : 0);
+  document.getElementById('k-m').textContent = sEur(calc.month.eur);
+  document.getElementById('k-m-sub').innerHTML = pill(calc.month.pct) + '<span style="margin-left:8px">sur 1 mois</span>';
+  document.getElementById('k-y').textContent = sEur(calc.year.eur);
+  document.getElementById('k-y-sub').innerHTML = pill(calc.year.pct) + '<span style="margin-left:8px">depuis le 1er janvier</span>';
+
+  renderChart();
+  renderAlloc();
+  renderTable();
+}
+
+function rangeStart(r){
+  const d = new Date();
+  const map = {'1M':[0,1],'3M':[0,3],'6M':[0,6],'1A':[1,0],'2A':[2,0]};
+  if(r === 'YTD') return new Date(Date.UTC(d.getUTCFullYear(),0,1));
+  if(r === 'MAX') return new Date(0);
+  d.setUTCFullYear(d.getUTCFullYear()-map[r][0]); d.setUTCMonth(d.getUTCMonth()-map[r][1]);
+  return d;
+}
+
+function renderChart(){
+  const { calc, data, mode, range } = STATE;
+  const start = rangeStart(range);
+  const pts = calc.series.filter(s => s.idx !== null && s.date >= start);
+  if(pts.length < 2){ document.getElementById('perf').textContent = 'Pas assez de données sur la période.'; if(chart) chart.destroy(); chart=null; return; }
+  const labels = pts.map(s => s.date);
+  let ds, perfHtml, legendHtml;
+  const accent = '#6c63ff', grey = '#8a90a8';
+  if(mode === 'bench'){
+    const i0 = pts[0].idx, b0 = pts.find(s=>s.bench)?.bench;
+    const p = pts.map(s => s.idx / i0 * 100);
+    const b = pts.map(s => b0 && s.bench ? s.bench / b0 * 100 : null);
+    const pp = p[p.length-1]/100-1, bp = b[b.length-1] ? b[b.length-1]/100-1 : null;
+    ds = [
+      { label:'Portefeuille', data:p, borderColor:accent, borderWidth:2.2, fill:true, tension:.35, pointRadius:0,
+        backgroundColor: ctx => { const g = ctx.chart.ctx.createLinearGradient(0,0,0,ctx.chart.height); g.addColorStop(0,'rgba(108,99,255,.35)'); g.addColorStop(1,'rgba(108,99,255,0)'); return g; } },
+      { label:data.params.bench, data:b, borderColor:grey, borderWidth:1.5, borderDash:[4,3], tension:.35, pointRadius:0, fill:false }
+    ];
+    perfHtml = `<span>Portefeuille<b class="${pp>=0?'pos':'neg'}">${pct(pp)}</b></span>` +
+               (bp!==null ? `<span>${data.params.bench}<b class="${bp>=0?'pos':'neg'}">${pct(bp)}</b></span>` : '');
+    legendHtml = `<span style="--c:${accent}">Portefeuille</span><span class="dash" style="--c:${grey}">${data.params.bench}</span>`;
+    document.getElementById('c-title').textContent = 'Portefeuille vs ' + data.params.bench;
+    document.getElementById('c-desc').textContent = 'Base 100 au début de la période';
+  } else {
+    ds = [
+      { label:'Valeur', data:pts.map(s=>s.V), borderColor:accent, borderWidth:2.2, fill:true, tension:.35, pointRadius:0,
+        backgroundColor: ctx => { const g = ctx.chart.ctx.createLinearGradient(0,0,0,ctx.chart.height); g.addColorStop(0,'rgba(108,99,255,.35)'); g.addColorStop(1,'rgba(108,99,255,0)'); return g; } },
+      { label:'Montant investi', data:pts.map(s=>s.invested), borderColor:grey, borderWidth:1.5, borderDash:[4,3], stepped:true, pointRadius:0, fill:false }
+    ];
+    const last = pts[pts.length-1];
+    perfHtml = `<span>Valeur<b>${eur(last.V)}</b></span><span>Investi<b>${eur(last.invested)}</b></span>`;
+    legendHtml = `<span style="--c:${accent}">Valeur</span><span class="dash" style="--c:${grey}">Montant investi</span>`;
+    document.getElementById('c-title').textContent = 'Valeur du portefeuille';
+    document.getElementById('c-desc').textContent = 'Valeur des lignes (hors liquidités) et capital investi';
+  }
+  document.getElementById('perf').innerHTML = perfHtml;
+  document.getElementById('legend').innerHTML = legendHtml;
+
+  const span = (labels[labels.length-1] - labels[0]) / 864e5;
+  const fmtTick = d => span < 100 ? `${d.getUTCDate()} ${MONTHS_FR[d.getUTCMonth()]}` : `${MONTHS_FR[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  if(chart) chart.destroy();
+  chart = new Chart(document.getElementById('chart'), {
+    type:'line', data:{ labels, datasets:ds },
+    options:{
+      responsive:true, maintainAspectRatio:false, animation:{duration:350},
+      interaction:{ mode:'index', intersect:false },
+      plugins:{ legend:{display:false}, tooltip:{
+        backgroundColor:'#1d2135', borderColor:'#2c3150', borderWidth:1, titleColor:'#eef0f7', bodyColor:'#c9cde0', padding:10,
+        callbacks:{ title: it => it[0].label ? new Date(labels[it[0].dataIndex]).toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}) : '',
+                    label: c => ` ${c.dataset.label} : ${STATE.mode==='bench' ? nf2.format(c.parsed.y) : eur(c.parsed.y)}` } } },
+      scales:{
+        x:{ grid:{display:false}, border:{display:false},
+            ticks:{ color:'#6b7190', maxRotation:35, minRotation:35, autoSkip:true, maxTicksLimit:13,
+                    callback:(v,i) => fmtTick(labels[i]) } },
+        y:{ grid:{color:'rgba(255,255,255,.04)'}, border:{display:false},
+            ticks:{ color:'#6b7190', callback: v => STATE.mode==='bench' ? v : (Math.abs(v) >= 10000 ? nf2.format(v/1000).replace(/,00$/,'') + ' k€' : Math.round(v).toLocaleString('fr-FR') + ' €') } }
+      }
+    }
+  });
+}
+
+function renderAlloc(){
+  const { calc } = STATE;
+  const P = calc.positions, tot = calc.total || 1;
+  document.getElementById('n-lines').textContent = P.length;
+  document.getElementById('alloc-lg').innerHTML = P.map(p =>
+    `<div><span><i style="--c:${p.color}"></i>${p.ticker}</span><em>${nf2.format(p.value/tot*100)} %</em></div>`).join('');
+  if(donut) donut.destroy();
+  donut = new Chart(document.getElementById('donut'), {
+    type:'doughnut',
+    data:{ labels:P.map(p=>p.ticker), datasets:[{ data:P.map(p=>p.value), backgroundColor:P.map(p=>p.color), borderColor:'#141726', borderWidth:3 }] },
+    options:{ cutout:'72%', plugins:{ legend:{display:false}, tooltip:{ callbacks:{ label:c => ` ${c.label} : ${eur(c.parsed)}` } } } }
+  });
+  const cats = {}; P.forEach(p => cats[p.cat] = (cats[p.cat]||0) + p.value);
+  const catColors = ['#6c63ff','#3fb68b','#f2a541','#4cc9f0','#ef5a6f'];
+  const entries = Object.entries(cats).sort((a,b)=>b[1]-a[1]);
+  document.getElementById('stack').innerHTML = entries.map(([c,v],i) => `<div style="width:${v/tot*100}%;background:${catColors[i%5]}"></div>`).join('');
+  document.getElementById('class-lg').innerHTML = entries.map(([c,v],i) =>
+    `<div><span><i style="--c:${catColors[i%5]}"></i>${c}</span><em>${nf2.format(v/tot*100)} %</em></div>`).join('');
+}
+
+function renderTable(){
+  const nfq = new Intl.NumberFormat('fr-FR',{maximumFractionDigits:4});
+  document.getElementById('rows').innerHTML = STATE.calc.positions.map(p => `
+    <tr>
+      <td><div class="asset"><span class="badge" style="background:${p.color}">${p.ticker.slice(0,5)}</span><div>${p.nom}<small>${p.isin}</small></div></div></td>
+      <td>${p.cat}</td>
+      <td>${nfq.format(p.q)}</td>
+      <td>${eur(p.pru)}</td>
+      <td>${eur(p.price)}</td>
+      <td><b>${eur(p.value)}</b></td>
+      <td class="${p.pv>=0?'pos':'neg'}">${sEur(p.pv)}</td>
+      <td>${pill(p.perf)}</td>
+    </tr>`).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--muted)">Aucune position</td></tr>';
+}
+
+/* ---------- Bootstrap ---------- */
+async function load(){
+  const banner = document.getElementById('banner');
+  banner.style.display = 'none';
+  let data;
+  try {
+    if(!CONFIG.SHEET_ID) throw new Error('Aucun SHEET_ID configuré');
+    data = await loadSheet();
+    if(!data.prices.length && !data.assets.some(a => a.live)) throw new Error('onglet Cours vide');
+    if(!data.prices.length){
+      banner.innerHTML = 'L\'onglet <b>Cours</b> est vide : lance <b>📈 PEA › Mettre à jour les cours</b> dans le Google Sheet pour afficher l\'historique.';
+      banner.style.display = 'block';
+    }
+  } catch(e){
+    console.warn(e);
+    data = demoData();
+    banner.innerHTML = `Données de démonstration affichées (${e.message}). Vérifie que le Google Sheet est partagé en lecture via le lien et que <code>CONFIG.SHEET_ID</code> est correct.`;
+    banner.style.display = 'block';
+  }
+  STATE.data = data;
+  STATE.calc = compute(data);
+  document.getElementById('updated').textContent = 'Mis à jour le ' + new Date().toLocaleString('fr-FR',{dateStyle:'long',timeStyle:'short'});
+  render();
+}
+
+document.getElementById('mode').addEventListener('click', e => {
+  const b = e.target.closest('button'); if(!b) return;
+  STATE.mode = b.dataset.mode;
+  document.querySelectorAll('#mode button').forEach(x => x.classList.toggle('on', x===b));
+  renderChart();
+});
+document.getElementById('ranges').addEventListener('click', e => {
+  const b = e.target.closest('button'); if(!b) return;
+  STATE.range = b.dataset.r;
+  document.querySelectorAll('#ranges button').forEach(x => x.classList.toggle('on', x===b));
+  renderChart();
+});
+document.getElementById('refresh').addEventListener('click', load);
+load();
+</script>
+</body>
+</html>
