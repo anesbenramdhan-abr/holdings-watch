@@ -15,8 +15,9 @@ const SHEET_ASSETS = 'Actifs';
 const SHEET_POSITIONS = 'Positions';
 const SHEET_PRICES = 'Cours';
 const SHEET_SETTINGS = 'Paramètres';
+const SHEET_EXPOSURES = 'Expositions';
 const BENCHMARK_COLUMN = 'BENCHMARK';
-const API_TABS = [SHEET_ASSETS, SHEET_TRANSACTIONS, SHEET_PRICES, SHEET_SETTINGS];
+const API_TABS = [SHEET_ASSETS, SHEET_TRANSACTIONS, SHEET_PRICES, SHEET_SETTINGS, SHEET_EXPOSURES];
 const HIDDEN_SETTINGS = ['api_key'];
 
 function onOpen() {
@@ -40,7 +41,9 @@ function doGet(e) {
   const tz = ss.getSpreadsheetTimeZone();
   const tabs = {};
   API_TABS.forEach(name => {
-    const values = ss.getSheetByName(name).getDataRange().getValues();
+    const sheet = ss.getSheetByName(name);
+    if (!sheet) { tabs[name] = []; return; }
+    const values = sheet.getDataRange().getValues();
     const header = values[0].map(h => String(h).trim());
     tabs[name] = values.slice(1)
       .filter(row => row.some(v => v !== '' && v !== null))
@@ -277,4 +280,43 @@ function setupSpreadsheet() {
   ss.setSpreadsheetLocale('fr_FR');
 
   updatePrices();
+}
+
+/* ======================= Geographic exposures ======================= */
+
+/**
+ * One-off: creates the "Expositions" tab with the country / region weights of each ETF.
+ * Weights come from each ETF's monthly factsheet; update them when new factsheets are published.
+ */
+function setupExposures() {
+  const ss = SpreadsheetApp.getActive();
+  let sh = ss.getSheetByName(SHEET_EXPOSURES);
+  if (!sh) sh = ss.insertSheet(SHEET_EXPOSURES, 4);
+  sh.clear();
+  sh.getRange(1, 1, 1, 6).setValues([['Ticker', 'Pays', 'Région', 'Poids', 'Source', 'Valeur exposée (€)']]);
+
+  // Fill with your own ETFs: [ticker, country, region, weight (0-1), source].
+  const rows = [];
+  if (!rows.length) return;
+  sh.getRange(2, 1, rows.length, 5).setValues(rows);
+
+  // Formulas use US syntax: write them in en_US, then restore the French locale.
+  const locale = ss.getSpreadsheetLocale();
+  ss.setSpreadsheetLocale('en_US');
+  const formulas = rows.map((_, i) => {
+    const r = i + 2;
+    return ['=IF(A' + r + '="","",D' + r + '*SUMIFS(Positions!$H:$H,Positions!$A:$A,A' + r + '))'];
+  });
+  sh.getRange(2, 6, formulas.length, 1).setFormulas(formulas);
+  SpreadsheetApp.flush();
+  ss.setSpreadsheetLocale(locale);
+
+  sh.getRange(2, 4, rows.length, 1).setNumberFormat('0.00%');
+  sh.getRange(2, 6, rows.length, 1).setNumberFormat('#,##0.00');
+  sh.getRange(1, 1, 1, 6).setFontWeight('bold').setFontColor('#ffffff').setBackground('#403b8c');
+  sh.setFrozenRows(1);
+  sh.setColumnWidth(2, 190);
+  sh.setColumnWidth(3, 190);
+  sh.setColumnWidth(5, 420);
+  sh.setColumnWidth(6, 150);
 }
