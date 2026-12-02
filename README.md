@@ -1,8 +1,10 @@
-# PEA Tracker
+# Holdings Watch
 
-Performance dashboard for an ETF portfolio held in a French PEA, backed by a private Google Sheet.
+Family dashboard to track our investments (stocks and ETFs today, real estate and more to come), backed by a private Google Sheet.
 
-**Live site:** https://anesbenramdhan-abr.github.io/pea-tracker/
+BEN RAMDHAN Family: Yasmine, Anas & Baya, Hedi.
+
+**Live site:** https://anesbenramdhan-abr.github.io/holdings-watch/
 
 ## Files
 

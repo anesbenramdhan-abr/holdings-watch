@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Suivi PEA</title>
+<title>Holdings Watch</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
@@ -33,6 +33,8 @@ const KEY_STORAGE = 'pea-tracker.api-key';
   header{display:flex;justify-content:space-between;align-items:center;margin-bottom:22px;gap:12px;flex-wrap:wrap}
   header h1{font-size:22px;font-weight:800;letter-spacing:-.02em}
   header .sub{color:var(--muted);font-size:13px;margin-top:2px}
+  header .family{color:#a9a4ff;font-size:12.5px;font-weight:600;letter-spacing:.02em;margin-top:3px}
+  header .family b{font-weight:800;letter-spacing:.08em}
   .btn{background:var(--card);border:1px solid var(--border);color:var(--text);border-radius:10px;padding:8px 14px;font:600 13px Manrope,system-ui,sans-serif;cursor:pointer}
   .btn:hover{border-color:var(--accent)}
   .banner{display:none;background:rgba(255,184,77,.1);border:1px solid rgba(255,184,77,.35);color:#ffcf85;border-radius:12px;padding:12px 16px;margin-bottom:18px;font-size:13px;line-height:1.5}
@@ -100,7 +102,8 @@ const KEY_STORAGE = 'pea-tracker.api-key';
 <div class="wrap">
   <header>
     <div>
-      <h1 id="title">Mon PEA</h1>
+      <h1 id="title">Holdings Watch</h1>
+      <div class="family"><b>BEN RAMDHAN</b> Family · Yasmine, Anas &amp; Baya, Hedi</div>
       <div class="sub" id="updated">Chargement…</div>
     </div>
     <button class="btn" id="refresh">↻ Actualiser</button>
@@ -173,7 +176,7 @@ const KEY_STORAGE = 'pea-tracker.api-key';
     </div>
   </section>
 
-  <footer>Données : Google Sheet privé « Suivi PEA » (via Apps Script), cours GOOGLEFINANCE et Yahoo Finance. Performances calculées hors liquidités, pondérées dans le temps (versements neutralisés).</footer>
+  <footer>Données : Google Sheet privé « Holdings Watch » (via Apps Script), cours GOOGLEFINANCE et Yahoo Finance. Performances calculées hors liquidités, pondérées dans le temps (versements neutralisés).</footer>
 </div>
 
 <script>
@@ -234,7 +237,7 @@ async function loadSheet(){
     region: String(e['Région'] || 'Autres').trim(), w: num(e.Poids) || 0, source: e.Source || ''
   }));
   return { assets, transactions, prices, exposures,
-    params: { titre: P.titre || 'Mon PEA', bench: P.benchmark_nom || 'MSCI World', cash: num(P.liquidites) || 0 } };
+    params: { titre: 'Holdings Watch', bench: P.benchmark_nom || 'MSCI World', cash: num(P.liquidites) || 0 } };
 }
 
 /* ---------- Demo data (used when the sheet cannot be read) ---------- */
@@ -263,7 +266,7 @@ function demoData(){
     ['CW8','Autres pays européens','Europe',.12],['CW8','Canada','Amérique du Nord',.035],['CW8','Australie','Asie-Pacifique',.02],
     ['PE500','États-Unis','Amérique du Nord',1]
   ].map(([ticker,country,region,w]) => ({ticker,country,region,w,source:'démo'}));
-  return { assets, transactions, prices, exposures, params:{titre:'Mon PEA (démo)', bench:'MSCI World', cash:5.87} };
+  return { assets, transactions, prices, exposures, params:{titre:'Holdings Watch (démo)', bench:'MSCI World', cash:5.87} };
 }
 
 /* ---------- Calculations ---------- */
