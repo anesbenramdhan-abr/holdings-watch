@@ -20,6 +20,18 @@ Each transaction is assigned to a portfolio through the `Portefeuille` column of
 (`PEA` or `CTO`; empty means `PEA`). Cash balances live in `Paramètres` as `liquidites_pea` and `liquidites_cto`.
 The active tab is kept in the URL hash (`#pea`, `#cto`), so each portfolio can be bookmarked.
 
+## Cash flow and projections
+
+Each portfolio shows what would be left in hand if everything were sold today: market value,
+minus one sell order per line (brokerage fees), minus closing fees, minus tax. The tax follows the
+2026 French rules: PEA under 5 years = flat tax 31.4 % on (value − total deposits), PEA over 5 years =
+social charges 18.6 % only, CTO = flat tax 31.4 % on (sale price − cost price).
+A projection at 5, 10, 15 and 20 years simulates monthly contributions, a constant yearly return and
+yearly custody fees; return and monthly amount can be changed on the page.
+Deposits live in the `Versements` sheet; fees, tax rates and assumptions in `Paramètres`
+(`frais_ordre_*`, `droits_garde_*`, `frais_cloture_*`, `taux_pfu`, `taux_prelevements_sociaux`,
+`date_ouverture_pea`, `rendement_annuel`, `versement_mensuel_*`).
+
 ## How it works
 
 1. The Google Sheet stays private. It holds five tabs: `Transactions`, `Actifs` (assets), `Positions`, `Cours` (price history) and `Paramètres` (settings).

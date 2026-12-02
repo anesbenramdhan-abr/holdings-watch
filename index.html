@@ -89,6 +89,23 @@ const KEY_STORAGE = 'pea-tracker.api-key';
   .lg em{font-style:normal;color:var(--muted)}
   .stack{display:flex;height:10px;border-radius:99px;overflow:hidden;background:var(--bg);margin:16px 0 14px}
   .stack div{height:100%}
+  .cf-grid{display:grid;grid-template-columns:400px 1fr;gap:16px;margin-bottom:16px}
+  .wf{margin-top:16px;display:flex;flex-direction:column}
+  .wf div{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px dashed var(--border);font-size:13px;font-variant-numeric:tabular-nums}
+  .wf div span:first-child{color:var(--muted)}
+  .wf div small{display:block;color:var(--dim);font-size:11.5px;margin-top:2px}
+  .wf .neg-line span:last-child{color:var(--red)}
+  .wf .total{border-bottom:0;margin-top:6px;padding:12px 14px;background:var(--accent-soft);border-radius:10px;font-weight:700;font-size:15px}
+  .wf .total span:first-child{color:var(--text)}
+  .cf-note{color:var(--dim);font-size:11.5px;margin-top:12px;line-height:1.5}
+  .proj-inputs{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .proj-inputs label{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12.5px;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:5px 10px}
+  .proj-inputs input{width:64px;background:transparent;border:0;color:var(--text);font:700 13px Manrope,system-ui,sans-serif;text-align:right;outline:none}
+  .proj-chart{position:relative;height:190px;margin-top:16px}
+  #proj-table td:first-child,#proj-table th:first-child{text-align:left}
+  #proj-table td{padding:10px}
+  #proj-table td.net{font-weight:800;color:var(--green)}
+  @media (max-width:1050px){.cf-grid{grid-template-columns:1fr}}
   .geo-body{display:grid;grid-template-columns:220px 1fr;gap:28px;align-items:center;margin-top:18px}
   .geo-donut{position:relative;width:200px;height:200px}
   .geo-list{display:flex;flex-direction:column;gap:9px;max-height:330px;overflow:auto;padding-right:6px}
@@ -185,6 +202,31 @@ const KEY_STORAGE = 'pea-tracker.api-key';
     </div>
   </section>
 
+  <section class="cf-grid">
+    <div class="card">
+      <h2>Si je vends aujourd'hui</h2><div class="desc">Cash-flow net après frais bancaires et impôts</div>
+      <div class="wf" id="cf-now"></div>
+      <div class="cf-note" id="cf-note"></div>
+    </div>
+    <div class="card">
+      <div class="chart-head">
+        <div><h2>Projection</h2><div class="desc">Valeur brute et cash-flow net si je vends à l'horizon</div></div>
+        <div class="proj-inputs">
+          <label>Rendement <input id="proj-r" type="number" step="0.5" min="-10" max="20"> %/an</label>
+          <label>Versement <input id="proj-m" type="number" step="10" min="0"> €/mois</label>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table id="proj-table">
+          <thead><tr><th>Horizon</th><th>Versé</th><th>Valeur brute</th><th>Frais bancaires</th><th>Impôts</th><th>Net en poche</th></tr></thead>
+          <tbody id="proj-rows"></tbody>
+        </table>
+      </div>
+      <div class="proj-chart"><canvas id="proj-chart"></canvas></div>
+      <div class="cf-note" id="proj-note"></div>
+    </div>
+  </section>
+
   <section class="card" style="margin-bottom:16px">
     <div class="chart-head">
       <div><h2>Répartition géographique</h2><div class="desc">Exposition des ETFs de ce portefeuille par région et par pays (hors liquidités)</div></div>
@@ -271,7 +313,10 @@ async function loadSheet(){
     ticker: String(e.Ticker).trim(), country: String(e.Pays).trim(),
     region: String(e['Région'] || 'Autres').trim(), w: num(e.Poids) || 0, source: e.Source || ''
   }));
-  return { assets, transactions, prices, exposures,
+  const deposits = (tabs.Versements || []).filter(v => v.Date && v.Portefeuille).map(v => ({
+    date: toDate(v.Date), pf: String(v.Portefeuille).trim().toUpperCase(), amount: num(v['Montant (€)']) || 0
+  }));
+  return { assets, transactions, prices, exposures, deposits, raw: P,
     params: { titre: 'Holdings Watch', bench: P.benchmark_nom || 'MSCI World', cash: cashByPortfolio(P) } };
 }
 
@@ -309,7 +354,7 @@ function demoData(){
     ['CW8','Autres pays européens','Europe',.12],['CW8','Canada','Amérique du Nord',.035],['CW8','Australie','Asie-Pacifique',.02],
     ['PE500','États-Unis','Amérique du Nord',1]
   ].map(([ticker,country,region,w]) => ({ticker,country,region,w,source:'démo'}));
-  return { assets, transactions, prices, exposures, params:{titre:'Holdings Watch (démo)', bench:'MSCI World', cash:{PEA:5.87, CTO:12.4}} };
+  return { assets, transactions, prices, exposures, deposits:[], raw:{ date_ouverture_pea:'2024-09-02', frais_ordre_pct_pea:0.005, frais_ordre_fixe_cto:1.99, frais_ordre_seuil_cto:500, frais_ordre_pct_cto:0.006, versement_mensuel_pea:100, versement_mensuel_cto:100 }, params:{titre:'Holdings Watch (démo)', bench:'MSCI World', cash:{PEA:5.87, CTO:12.4}} };
 }
 
 /* ---------- Calculations ---------- */
@@ -447,6 +492,145 @@ function render(){
   renderAlloc();
   renderGeo();
   renderTable();
+  renderCashflow();
+}
+
+/* ---------- Cash-flow: net if sold now, and projections ---------- */
+const YEAR_MS = 365.25 * 864e5;
+const fmtDate = d => d.toLocaleDateString('fr-FR', { timeZone:'UTC' });
+
+/** Fees and tax settings of a portfolio, read from Paramètres (keys suffixed with _pea / _cto). */
+function pfSettings(D, pf){
+  const P = D.raw || {}, id = pf.toLowerCase();
+  const g = (k, def) => { const v = num(P[k + '_' + id]); return v == null ? def : v; };
+  const gg = (k, def) => { const v = num(P[k]); return v == null ? def : v; };
+  return {
+    isPEA: pf === 'PEA',
+    open: P['date_ouverture_' + id] ? toDate(P['date_ouverture_' + id]) : null,
+    fee: { pct: g('frais_ordre_pct', 0), fixe: g('frais_ordre_fixe', 0), seuil: g('frais_ordre_seuil', 0), min: g('frais_ordre_min', 0) },
+    closure: g('frais_cloture', 0),
+    custody: { pct: g('droits_garde_pct', 0), line: g('droits_garde_ligne', 0) },
+    pfu: gg('taux_pfu', 0.314), ps: gg('taux_prelevements_sociaux', 0.186),
+    r: gg('rendement_annuel', 0.07), monthly: g('versement_mensuel', 0)
+  };
+}
+/** Brokerage fee of one order: fixed fee up to the threshold, otherwise a percentage (with a minimum). */
+const orderFee = (amount, f) => amount <= 0 ? 0 :
+  Math.max(f.min, (f.fixe && amount <= f.seuil) ? f.fixe : amount * f.pct);
+
+/** What is left in hand after selling every line (one order per line), closing fees and tax. */
+function liquidate(st, S, date){
+  const titres = st.lines.reduce((s, v) => s + v, 0);
+  const gross = titres + st.cash;
+  const sellFees = st.lines.reduce((s, v) => s + orderFee(v, S.fee), 0);
+  const proceeds = gross - sellFees - S.closure;
+  let gain, rate, rateLabel;
+  if(S.isPEA){
+    gain = proceeds - st.deposits;   // PEA: tax on the whole plan, value minus total deposits
+    const old = S.open && (date - S.open) >= 5 * YEAR_MS - 864e5;
+    rate = old ? S.ps : S.pfu;
+    rateLabel = old ? `prélèvements sociaux ${nf2.format(S.ps*100)} % (PEA de plus de 5 ans)` : `flat tax ${nf2.format(S.pfu*100)} % (PEA de moins de 5 ans)`;
+  } else {
+    gain = titres - sellFees - st.basis;   // CTO: sale price minus cost price (purchase fees included)
+    rate = S.pfu; rateLabel = `flat tax ${nf2.format(S.pfu*100)} %`;
+  }
+  const tax = Math.max(0, gain) * rate;
+  return { gross, sellFees, closure: S.closure, gain, rate, rateLabel, tax, net: proceeds - tax };
+}
+
+function currentState(D, calc, pf){
+  const deps = (D.deposits || []).filter(d => d.pf === pf);
+  const deposits = deps.length ? deps.reduce((s, d) => s + d.amount, 0) : calc.cost + calc.cash;
+  return { lines: calc.positions.map(p => p.value), basis: calc.cost, deposits, cash: calc.cash, hasDeposits: deps.length > 0 };
+}
+
+/** Month-by-month simulation: growth, monthly contribution (one order), yearly custody fees. */
+function project(st, S, years, r, monthly){
+  const total0 = st.lines.reduce((s, v) => s + v, 0);
+  const w = total0 > 0 ? st.lines.map(v => v / total0) : [1];
+  const lines = Math.max(1, st.lines.length);
+  const rm = Math.pow(1 + r, 1/12) - 1;
+  let V = total0, basis = st.basis, deposits = st.deposits, fees = 0;
+  for(let m = 1; m <= years * 12; m++){
+    V *= 1 + rm;
+    if(monthly > 0){ const f = orderFee(monthly, S.fee); V += monthly - f; basis += monthly; deposits += monthly; fees += f; }
+    if(m % 12 === 0){ const c = V * S.custody.pct + S.custody.line * lines; V -= c; fees += c; }
+  }
+  const date = new Date(Date.now() + years * YEAR_MS);
+  const liq = liquidate({ lines: w.map(x => V * x), basis, deposits, cash: st.cash }, S, date);
+  return { years, date, deposits: deposits + 0, ...liq, fees: fees + liq.sellFees + liq.closure };
+}
+
+const PROJ_KEY = 'holdings-watch.projection.';
+function projInputs(pf, S){
+  let saved = {}; try { saved = JSON.parse(localStorage.getItem(PROJ_KEY + pf) || '{}'); } catch(e){}
+  return { r: +(saved.r != null ? saved.r : S.r * 100).toFixed(2), m: saved.m != null ? saved.m : S.monthly };
+}
+let projChart;
+
+function renderCashflow(){
+  const { data, calc, pf } = { data: STATE.data, calc: STATE.calc, pf: STATE.pf };
+  const S = pfSettings(data, pf);
+  const st = currentState(data, calc, pf);
+  const now = liquidate(st, S, new Date());
+  const nOrders = st.lines.length;
+  const feeDesc = S.fee.fixe ? `${eur(S.fee.fixe)} jusqu'à ${eur(S.fee.seuil)}, ${nf2.format(S.fee.pct*100)} % au-delà` : `${nf2.format(S.fee.pct*100)} % par ordre`;
+  const line = (label, value, sub, cls='') => `<div class="${cls}"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span><span>${value}</span></div>`;
+  document.getElementById('cf-now').innerHTML =
+    line('Valeur brute', eur(now.gross), `titres ${eur(now.gross - st.cash)} + liquidités ${eur(st.cash)}`) +
+    line('Frais de vente', '−' + eur(now.sellFees), `${nOrders} ordre${nOrders>1?'s':''} · ${feeDesc}`, 'neg-line') +
+    (now.closure ? line('Frais de clôture', '−' + eur(now.closure), '', 'neg-line') : '') +
+    line(S.isPEA ? 'Gain imposable' : 'Plus-value imposable', sEur(now.gain), S.isPEA ? `après frais, moins ${eur(st.deposits)} versés` : `prix de vente moins prix de revient (${eur(st.basis)})`) +
+    line('Impôts', now.tax ? '−' + eur(now.tax) : eur(0), now.gain > 0 ? now.rateLabel : 'aucun impôt sur une moins-value', 'neg-line') +
+    line('Net en poche', eur(now.net), '', 'total');
+
+  const custody = (st.lines.reduce((s,v)=>s+v,0)) * S.custody.pct + S.custody.line * nOrders;
+  const notes = [];
+  if(S.isPEA && S.open){
+    const five = new Date(S.open.getTime()); five.setUTCFullYear(five.getUTCFullYear() + 5);
+    notes.push(new Date() < five
+      ? `PEA ouvert le ${fmtDate(S.open)} : retirer l'argent avant le ${fmtDate(five)} ferme le plan et applique la flat tax. Après cette date, seuls les prélèvements sociaux (${nf2.format(S.ps*100)} %) s'appliquent.`
+      : `PEA de plus de 5 ans (ouvert le ${fmtDate(S.open)}) : gains exonérés d'impôt sur le revenu.`);
+  }
+  if(custody > 0) notes.push(`Droits de garde estimés : ${eur(custody)} par an (déduits dans la projection).`);
+  if(!st.hasDeposits && S.isPEA) notes.push('Aucun versement dans l’onglet Versements : le montant investi est utilisé à la place.');
+  document.getElementById('cf-note').innerHTML = notes.join('<br>');
+
+  const inp = projInputs(pf, S);
+  document.getElementById('proj-r').value = inp.r;
+  document.getElementById('proj-m').value = inp.m;
+  renderProjection();
+}
+
+function renderProjection(){
+  const { data, calc, pf } = { data: STATE.data, calc: STATE.calc, pf: STATE.pf };
+  const S = pfSettings(data, pf);
+  const st = currentState(data, calc, pf);
+  const r = (num(document.getElementById('proj-r').value) || 0) / 100;
+  const m = Math.max(0, num(document.getElementById('proj-m').value) || 0);
+  try { localStorage.setItem(PROJ_KEY + pf, JSON.stringify({ r: +(r*100).toFixed(2), m })); } catch(e){}
+  const rows = [5, 10, 15, 20].map(y => project(st, S, y, r, m));
+  const k = v => Math.abs(v) >= 1000 ? new Intl.NumberFormat('fr-FR').format(Math.round(v/1000)) + ' k€' : Math.round(v) + ' €';
+  document.getElementById('proj-rows').innerHTML = rows.map(p => `<tr>
+    <td><b>${p.years} ans</b><small style="display:block;color:var(--dim)">${p.date.getUTCFullYear()}</small></td>
+    <td>${eur(p.deposits)}</td><td>${eur(p.gross)}</td>
+    <td class="neg">−${eur(p.fees)}</td><td class="neg">−${eur(p.tax)}</td>
+    <td class="net">${eur(p.net)}</td></tr>`).join('');
+  if(projChart) projChart.destroy();
+  projChart = new Chart(document.getElementById('proj-chart'), {
+    type:'bar',
+    data:{ labels: rows.map(p => p.years + ' ans'), datasets:[
+      { label:'Versé', data: rows.map(p => p.deposits), backgroundColor:'#3a3f57', borderRadius:5 },
+      { label:'Valeur brute', data: rows.map(p => p.gross), backgroundColor:'#6c63ff', borderRadius:5 },
+      { label:'Net en poche', data: rows.map(p => p.net), backgroundColor:'#3fb68b', borderRadius:5 } ] },
+    options:{ maintainAspectRatio:false, plugins:{ legend:{ labels:{ color:'#8a90a8', boxWidth:10, font:{ family:'Manrope', size:11 } } },
+      tooltip:{ callbacks:{ label: c => ` ${c.dataset.label} : ${eur(c.parsed.y)}` } } },
+      scales:{ x:{ grid:{ display:false }, ticks:{ color:'#8a90a8' } },
+               y:{ grid:{ color:'#23283d' }, ticks:{ color:'#5d637c', callback: v => k(v) } } } }
+  });
+  const fees = S.custody.pct || S.custody.line ? `, droits de garde ${nf2.format(S.custody.pct*100)} % + ${eur(S.custody.line)} par ligne et par an` : '';
+  document.getElementById('proj-note').textContent =
+    `Hypothèses : rendement constant de ${nf2.format(r*100)} %/an, ${eur(m)} versés chaque mois en un ordre (frais de courtage inclus)${fees}, liquidités inchangées, fiscalité 2026. Montants en euros courants, sans inflation. Une projection n'est pas une prévision.`;
 }
 
 const REGION_COLORS = {
@@ -655,6 +839,7 @@ document.getElementById('tabs').addEventListener('click', e => {
   selectPortfolio(b.dataset.pf);
 });
 window.addEventListener('hashchange', () => { const id = pfFromHash(); if(id !== STATE.pf && STATE.data) selectPortfolio(id); });
+['proj-r','proj-m'].forEach(id => document.getElementById(id).addEventListener('input', () => { if(STATE.data) renderProjection(); }));
 document.getElementById('refresh').addEventListener('click', load);
 load();
 </script>
