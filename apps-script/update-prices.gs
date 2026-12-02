@@ -196,7 +196,7 @@ function setupSpreadsheet() {
 
   // Transactions: one row per executed order.
   const tx = sheetFor(SHEET_TRANSACTIONS, 0);
-  tx.getRange(1, 1, 1, 8).setValues([['Date', 'Ticker', 'Type', 'Quantité', 'Prix unitaire (€)', 'Frais (€)', 'Montant (€)', 'Note']]);
+  tx.getRange(1, 1, 1, 9).setValues([['Date', 'Ticker', 'Type', 'Quantité', 'Prix unitaire (€)', 'Frais (€)', 'Montant (€)', 'Note', 'Portefeuille']]);
   // Personal transactions are entered directly in the sheet (not stored in this repository).
   tx.getRange('G1').setFormula('={"Montant (€)";ARRAYFORMULA(IF(LEN(B2:B),IF(C2:C="Vente",-1,1)*D2:D*E2:E+F2:F,))}');
   tx.getRange('A2:A').setNumberFormat('yyyy-mm-dd');
@@ -259,7 +259,8 @@ function setupSpreadsheet() {
     ['titre', 'Mon PEA', 'Titre affiché sur le site'],
     ['benchmark_nom', 'MSCI World', "Nom de l'indice de comparaison"],
     ['benchmark_yahoo', 'CW8.PA', "Ticker Yahoo de l'indice de comparaison (ETF MSCI World coté en euros)"],
-    ['liquidites', 0, 'Solde espèces du PEA (€), à mettre à jour à la main'],
+    ['liquidites_pea', 0, 'Solde espèces du PEA (€), à mettre à jour à la main'],
+    ['liquidites_cto', 0, 'Solde espèces du CTO (€), à mettre à jour à la main'],
     ['date_debut_historique', new Date(2024, 0, 1), "Date de départ de l'historique téléchargé par updatePrices"],
     ['api_key', Utilities.getUuid(), 'Clé à saisir une fois sur le site. Ne pas partager.']
   ]);
@@ -293,11 +294,12 @@ function setupExposures() {
   let sh = ss.getSheetByName(SHEET_EXPOSURES);
   if (!sh) sh = ss.insertSheet(SHEET_EXPOSURES, 4);
   sh.clear();
-  sh.getRange(1, 1, 1, 6).setValues([['Ticker', 'Pays', 'Région', 'Poids', 'Source', 'Valeur exposée (€)']]);
 
   // Fill with your own ETFs: [ticker, country, region, weight (0-1), source].
   const rows = [];
   if (!rows.length) return;
+
+  sh.getRange(1, 1, 1, 6).setValues([['Ticker', 'Pays', 'Région', 'Poids', 'Source', 'Valeur exposée (€)']]);
   sh.getRange(2, 1, rows.length, 5).setValues(rows);
 
   // Formulas use US syntax: write them in en_US, then restore the French locale.
