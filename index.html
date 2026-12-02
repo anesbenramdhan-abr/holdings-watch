@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Holdings Watch</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2064%2064%22%3E%0A%20%20%3Cdefs%3E%0A%20%20%20%20%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%0A%20%20%20%20%20%20%3Cstop%20offset%3D%220%22%20stop-color%3D%22%237b6dff%22/%3E%0A%20%20%20%20%20%20%3Cstop%20offset%3D%221%22%20stop-color%3D%22%232fb39a%22/%3E%0A%20%20%20%20%3C/linearGradient%3E%0A%20%20%3C/defs%3E%0A%20%20%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2215%22%20fill%3D%22url%28%23g%29%22/%3E%0A%20%20%3Cpath%20d%3D%22M10%2032c5.5-9%2013-13.5%2022-13.5S48.5%2023%2054%2032c-5.5%209-13%2013.5-22%2013.5S15.5%2041%2010%2032z%22%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-width%3D%223.6%22%20stroke-linejoin%3D%22round%22/%3E%0A%20%20%3Cpath%20d%3D%22M21%2037.5l7-6.5%205%204%209.5-9%22%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-width%3D%223.6%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22/%3E%0A%20%20%3Ccircle%20cx%3D%2242.5%22%20cy%3D%2226%22%20r%3D%222.6%22%20fill%3D%22%23fff%22/%3E%0A%3C/svg%3E">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Holdings Watch">
+<meta name="theme-color" content="#0b0d17">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
@@ -15,6 +19,13 @@
    page and kept in this browser's localStorage.
    ========================================================= */
 const CONFIG = {
+  // One tab per portfolio. "soon" tabs are shown but not clickable yet.
+  PORTFOLIOS: [
+    { id: 'PEA',  label: 'PEA — ANAS' },
+    { id: 'CTO',  label: 'CTO' },
+    { id: 'IMMO', label: 'Immobilier', soon: true }
+  ],
+  DEFAULT_PORTFOLIO: 'PEA',
   API_URL: 'https://script.google.com/macros/s/AKfycbzJGJdLvr1g3QGy1vvi7EhfL77-rwYlMJ9zRriz3kv_5bAOAFrMwjf6EkzpYuNM9Zp-/exec',
 };
 const KEY_STORAGE = 'pea-tracker.api-key';
@@ -32,6 +43,13 @@ const KEY_STORAGE = 'pea-tracker.api-key';
   .wrap{max-width:1280px;margin:0 auto;padding:28px 20px 48px}
   header{display:flex;justify-content:space-between;align-items:center;margin-bottom:22px;gap:12px;flex-wrap:wrap}
   header h1{font-size:22px;font-weight:800;letter-spacing:-.02em}
+  .brand{display:flex;align-items:center;gap:14px}
+  .brand svg{width:48px;height:48px;flex:none;border-radius:13px;box-shadow:0 6px 18px rgba(108,99,255,.25)}
+  .tabs{display:flex;gap:6px;margin:-6px 0 20px;border-bottom:1px solid var(--border);overflow-x:auto}
+  .tabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);font:600 14px Manrope,system-ui,sans-serif;padding:10px 14px;cursor:pointer;white-space:nowrap;display:flex;align-items:center;gap:8px}
+  .tabs button.on{color:var(--text);border-bottom-color:var(--accent)}
+  .tabs button:disabled{cursor:default;opacity:.55}
+  .tabs .soon{font-size:10.5px;font-weight:700;color:#a9a4ff;background:var(--accent-soft);padding:2px 7px;border-radius:99px}
   header .sub{color:var(--muted);font-size:13px;margin-top:2px}
   header .family{color:#a9a4ff;font-size:12.5px;font-weight:600;letter-spacing:.02em;margin-top:3px}
   header .family b{font-weight:800;letter-spacing:.08em}
@@ -101,13 +119,29 @@ const KEY_STORAGE = 'pea-tracker.api-key';
 <body>
 <div class="wrap">
   <header>
-    <div>
-      <h1 id="title">Holdings Watch</h1>
-      <div class="family"><b>BEN RAMDHAN</b> Family · Yasmine, Anas &amp; Baya, Hedi</div>
-      <div class="sub" id="updated">Chargement…</div>
+    <div class="brand">
+      <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7b6dff"/>
+      <stop offset="1" stop-color="#2fb39a"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#g)"/>
+  <path d="M10 32c5.5-9 13-13.5 22-13.5S48.5 23 54 32c-5.5 9-13 13.5-22 13.5S15.5 41 10 32z" fill="none" stroke="#fff" stroke-width="3.6" stroke-linejoin="round"/>
+  <path d="M21 37.5l7-6.5 5 4 9.5-9" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="42.5" cy="26" r="2.6" fill="#fff"/>
+</svg>
+      <div>
+        <h1 id="title">Holdings Watch</h1>
+        <div class="family"><b>BEN RAMDHAN</b> Family · Yasmine, Anas &amp; Baya, Hedi</div>
+        <div class="sub" id="updated">Chargement…</div>
+      </div>
     </div>
     <button class="btn" id="refresh">↻ Actualiser</button>
   </header>
+
+  <nav class="tabs" id="tabs"></nav>
 
   <div class="banner" id="banner"></div>
 
@@ -153,7 +187,7 @@ const KEY_STORAGE = 'pea-tracker.api-key';
 
   <section class="card" style="margin-bottom:16px">
     <div class="chart-head">
-      <div><h2>Répartition géographique</h2><div class="desc">Exposition de tes ETFs par région et par pays (hors liquidités)</div></div>
+      <div><h2>Répartition géographique</h2><div class="desc">Exposition des ETFs de ce portefeuille par région et par pays (hors liquidités)</div></div>
       <div class="seg" id="geo-mode">
         <button data-geo="region" class="on">Régions</button>
         <button data-geo="country">Pays</button>
@@ -223,7 +257,8 @@ async function loadSheet(){
   const transactions = tx.filter(t => t.Ticker && t.Date).map(t => ({
     date: toDate(t.Date), ticker: String(t.Ticker).trim(),
     type: String(t.Type||'Achat').trim().toLowerCase().startsWith('v') ? 'Vente' : 'Achat',
-    qty: num(t['Quantité'])||0, price: num(t['Prix unitaire (€)'])||0, fees: num(t['Frais (€)'])||0
+    qty: num(t['Quantité'])||0, price: num(t['Prix unitaire (€)'])||0, fees: num(t['Frais (€)'])||0,
+    pf: String(t.Portefeuille || CONFIG.DEFAULT_PORTFOLIO).trim().toUpperCase()
   }));
   const tickers = assets.map(a => a.ticker);
   const prices = cours.filter(r => r.Date instanceof Date || r.Date).map(r => {
@@ -237,7 +272,15 @@ async function loadSheet(){
     region: String(e['Région'] || 'Autres').trim(), w: num(e.Poids) || 0, source: e.Source || ''
   }));
   return { assets, transactions, prices, exposures,
-    params: { titre: 'Holdings Watch', bench: P.benchmark_nom || 'MSCI World', cash: num(P.liquidites) || 0 } };
+    params: { titre: 'Holdings Watch', bench: P.benchmark_nom || 'MSCI World', cash: cashByPortfolio(P) } };
+}
+
+/** Cash per portfolio from Paramètres > liquidites_<id> (old key "liquidites" = PEA). */
+function cashByPortfolio(P){
+  const cash = {};
+  CONFIG.PORTFOLIOS.forEach(p => { cash[p.id] = num(P['liquidites_' + p.id.toLowerCase()]) || 0; });
+  if(!cash.PEA && P.liquidites != null) cash.PEA = num(P.liquidites) || 0;
+  return cash;
 }
 
 /* ---------- Demo data (used when the sheet cannot be read) ---------- */
@@ -258,7 +301,7 @@ function demoData(){
   const px = (t, ds) => prices.find(p => iso(p.date) >= ds)[t];
   const transactions = [
     ['2024-09-02','CW8',20],['2024-09-02','PE500',150],['2025-03-03','CW8',10],['2025-09-01','PE500',100],['2026-03-02','CW8',5]
-  ].map(([ds,t,q]) => ({date:new Date(ds+'T00:00:00Z'), ticker:t, type:'Achat', qty:q, price:px(t,ds), fees:1.99}));
+  ].map(([ds,t,q]) => ({date:new Date(ds+'T00:00:00Z'), ticker:t, type:'Achat', qty:q, price:px(t,ds), fees:1.99, pf: t === 'CW8' ? 'PEA' : 'CTO'}));
   const last = prices[prices.length-1];
   assets.forEach(x => x.live = last[x.ticker]);
   const exposures = [
@@ -266,12 +309,13 @@ function demoData(){
     ['CW8','Autres pays européens','Europe',.12],['CW8','Canada','Amérique du Nord',.035],['CW8','Australie','Asie-Pacifique',.02],
     ['PE500','États-Unis','Amérique du Nord',1]
   ].map(([ticker,country,region,w]) => ({ticker,country,region,w,source:'démo'}));
-  return { assets, transactions, prices, exposures, params:{titre:'Holdings Watch (démo)', bench:'MSCI World', cash:5.87} };
+  return { assets, transactions, prices, exposures, params:{titre:'Holdings Watch (démo)', bench:'MSCI World', cash:{PEA:5.87, CTO:12.4}} };
 }
 
 /* ---------- Calculations ---------- */
-function compute(D){
-  const { assets, transactions, params } = D;
+function compute(D, pf){
+  const { assets, params } = D;
+  const transactions = D.transactions.filter(t => t.pf === pf);
   const tickers = assets.map(a => a.ticker);
   const prices = D.prices.slice().sort((x,y) => x.date - y.date);
 
@@ -355,19 +399,36 @@ function compute(D){
   });
   if(geo.missing > 0){ geo.region['Non renseigné'] = geo.missing; geo.country['Non renseigné'] = { v:geo.missing, region:'Non renseigné' }; }
 
-  return { series, positions, total, cost, cash: params.cash, geo,
+  return { series, positions, total, cost, cash: (params.cash || {})[pf] || 0, geo,
            month: perfSince(m1), year: perfSince(ytd) };
 }
 
 /* ---------- Rendering ---------- */
-let STATE = { data:null, calc:null, mode:'bench', range:'MAX', geo:'region' };
+const pfFromHash = () => {
+  const id = location.hash.replace('#','').toUpperCase();
+  return CONFIG.PORTFOLIOS.some(p => p.id === id && !p.soon) ? id : CONFIG.DEFAULT_PORTFOLIO;
+};
+let STATE = { data:null, calc:null, mode:'bench', range:'MAX', geo:'region', pf: pfFromHash() };
+
+function renderTabs(){
+  document.getElementById('tabs').innerHTML = CONFIG.PORTFOLIOS.map(p =>
+    `<button data-pf="${p.id}" class="${p.id===STATE.pf?'on':''}" ${p.soon?'disabled':''}>${p.label}${p.soon?' <span class="soon">Bientôt</span>':''}</button>`).join('');
+}
+function selectPortfolio(id){
+  STATE.pf = id;
+  history.replaceState(null, '', '#' + id.toLowerCase());
+  renderTabs();
+  STATE.calc = compute(STATE.data, STATE.pf);
+  render();
+}
 let geoDonut;
 let chart, donut;
 
 function render(){
   const { data, calc } = STATE;
   document.getElementById('title').textContent = data.params.titre;
-  document.title = data.params.titre;
+  const pfLabel = (CONFIG.PORTFOLIOS.find(p => p.id === STATE.pf) || {}).label || '';
+  document.title = data.params.titre + ' · ' + pfLabel;
   const bn = data.params.bench;
   document.getElementById('mode-bench').textContent = 'Portefeuille vs ' + bn;
 
@@ -565,7 +626,8 @@ async function load(){
     }
   }
   STATE.data = data;
-  STATE.calc = compute(data);
+  renderTabs();
+  STATE.calc = compute(data, STATE.pf);
   document.getElementById('updated').textContent = 'Mis à jour le ' + new Date().toLocaleString('fr-FR',{dateStyle:'long',timeStyle:'short'});
   render();
 }
@@ -588,6 +650,11 @@ document.getElementById('geo-mode').addEventListener('click', e => {
   document.querySelectorAll('#geo-mode button').forEach(x => x.classList.toggle('on', x===b));
   renderGeo();
 });
+document.getElementById('tabs').addEventListener('click', e => {
+  const b = e.target.closest('button'); if(!b || b.disabled) return;
+  selectPortfolio(b.dataset.pf);
+});
+window.addEventListener('hashchange', () => { const id = pfFromHash(); if(id !== STATE.pf && STATE.data) selectPortfolio(id); });
 document.getElementById('refresh').addEventListener('click', load);
 load();
 </script>

@@ -13,6 +13,13 @@ BEN RAMDHAN Family: Yasmine, Anas & Baya, Hedi.
 | `index.html` | The dashboard: a single static page (Chart.js), served by GitHub Pages. |
 | `apps-script/update-prices.gs` | Google Apps Script bound to the sheet: setup, daily price history (Yahoo Finance) and the JSON API used by the site. |
 
+## Portfolios
+
+The site shows one tab per portfolio: **PEA — ANAS** (default), **CTO**, and **Immobilier** (coming soon).
+Each transaction is assigned to a portfolio through the `Portefeuille` column of the `Transactions` sheet
+(`PEA` or `CTO`; empty means `PEA`). Cash balances live in `Paramètres` as `liquidites_pea` and `liquidites_cto`.
+The active tab is kept in the URL hash (`#pea`, `#cto`), so each portfolio can be bookmarked.
+
 ## How it works
 
 1. The Google Sheet stays private. It holds five tabs: `Transactions`, `Actifs` (assets), `Positions`, `Cours` (price history) and `Paramètres` (settings).
