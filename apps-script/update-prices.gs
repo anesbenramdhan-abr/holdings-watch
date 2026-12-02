@@ -17,7 +17,8 @@ const SHEET_PRICES = 'Cours';
 const SHEET_SETTINGS = 'Paramètres';
 const SHEET_EXPOSURES = 'Expositions';
 const BENCHMARK_COLUMN = 'BENCHMARK';
-const API_TABS = [SHEET_ASSETS, SHEET_TRANSACTIONS, SHEET_PRICES, SHEET_SETTINGS, SHEET_EXPOSURES];
+// Every tab is exposed to the API except these (formulas only).
+const API_EXCLUDED_TABS = [SHEET_POSITIONS];
 const HIDDEN_SETTINGS = ['api_key'];
 
 function onOpen() {
@@ -40,9 +41,9 @@ function doGet(e) {
   const ss = SpreadsheetApp.getActive();
   const tz = ss.getSpreadsheetTimeZone();
   const tabs = {};
-  API_TABS.forEach(name => {
-    const sheet = ss.getSheetByName(name);
-    if (!sheet) { tabs[name] = []; return; }
+  ss.getSheets().forEach(sheet => {
+    const name = sheet.getName();
+    if (API_EXCLUDED_TABS.includes(name)) return;
     const values = sheet.getDataRange().getValues();
     const header = values[0].map(h => String(h).trim());
     tabs[name] = values.slice(1)
@@ -321,4 +322,44 @@ function setupExposures() {
   sh.setColumnWidth(3, 190);
   sh.setColumnWidth(5, 420);
   sh.setColumnWidth(6, 150);
+}
+
+
+/**
+ * One-off: adds the "Versements" tab (cash deposited on each account) and the
+ * parameters used for the "net if sold today" figure and the projections.
+ * Fill "Versements" and "date_ouverture_pea" with your own data afterwards.
+ */
+function setupCashflow() {
+  const ss = SpreadsheetApp.getActive();
+  const sh = ss.getSheetByName('Versements') || ss.insertSheet('Versements');
+  if (sh.getLastRow() === 0) {
+    sh.getRange(1, 1, 1, 4).setValues([['Date', 'Portefeuille', 'Montant (€)', 'Note']]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  const params = [
+    ['date_ouverture_pea', '', "Date d'ouverture du PEA : exonération d'impôt sur le revenu après 5 ans"],
+    ['taux_pfu', 0.314, 'Flat tax 2026 : 12,8 % impôt sur le revenu + 18,6 % prélèvements sociaux'],
+    ['taux_prelevements_sociaux', 0.186, 'Prélèvements sociaux 2026 (PEA de plus de 5 ans)'],
+    ['frais_ordre_pct_pea', 0.005, 'Courtage en % du montant de l\'ordre'],
+    ['frais_ordre_fixe_pea', 0, 'Frais fixe par ordre sous le seuil (€)'],
+    ['frais_ordre_seuil_pea', 0, 'Seuil du frais fixe (€)'],
+    ['frais_ordre_min_pea', 0, 'Minimum par ordre (€)'],
+    ['frais_cloture_pea', 0, 'Frais de clôture du PEA (€)'],
+    ['droits_garde_pct_pea', 0.004, 'Droits de garde annuels en % de la valeur (plafond légal 0,40 %)'],
+    ['droits_garde_ligne_pea', 5, 'Droits de garde annuels par ligne (plafond légal 5 €)'],
+    ['frais_ordre_pct_cto', 0.006, 'Courtage en % au-delà du seuil'],
+    ['frais_ordre_fixe_cto', 1.99, 'Frais fixe par ordre sous le seuil (€)'],
+    ['frais_ordre_seuil_cto', 500, 'Seuil du frais fixe (€)'],
+    ['frais_ordre_min_cto', 0, 'Minimum par ordre (€)'],
+    ['frais_cloture_cto', 0, 'Frais de clôture du CTO (€)'],
+    ['droits_garde_pct_cto', 0, 'Droits de garde annuels en %'],
+    ['droits_garde_ligne_cto', 0, 'Droits de garde annuels par ligne (€)'],
+    ['rendement_annuel', 0.07, 'Hypothèse de rendement annuel brut pour les projections'],
+    ['versement_mensuel_pea', 0, 'Versement mensuel prévu sur le PEA (projection)'],
+    ['versement_mensuel_cto', 0, 'Versement mensuel prévu sur le CTO (projection)']
+  ];
+  const ps = ss.getSheetByName(SHEET_SETTINGS);
+  const existing = ps.getDataRange().getValues().map(r => String(r[0]).trim());
+  params.forEach(p => { if (!existing.includes(p[0])) ps.appendRow(p); });
 }
