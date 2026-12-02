@@ -97,6 +97,10 @@ const KEY_STORAGE = 'pea-tracker.api-key';
   .wf .neg-line span:last-child{color:var(--red)}
   .wf .total{border-bottom:0;margin-top:6px;padding:12px 14px;background:var(--accent-soft);border-radius:10px;font-weight:700;font-size:15px}
   .wf .total span:first-child{color:var(--text)}
+  .wf .result{border-bottom:0;margin-top:8px;padding:12px 14px;border-radius:10px;font-weight:700;font-size:15px}
+  .wf .result.up{background:var(--green-soft)} .wf .result.up span{color:var(--green)}
+  .wf .result.down{background:var(--red-soft)} .wf .result.down span{color:var(--red)}
+  .wf .result span:first-child small{color:inherit;opacity:.75;font-weight:600}
   .cf-note{color:var(--dim);font-size:11.5px;margin-top:12px;line-height:1.5}
   .proj-inputs{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
   .proj-inputs label{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12.5px;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:5px 10px}
@@ -218,7 +222,7 @@ const KEY_STORAGE = 'pea-tracker.api-key';
       </div>
       <div class="table-scroll">
         <table id="proj-table">
-          <thead><tr><th>Horizon</th><th>Versé</th><th>Valeur brute</th><th>Frais bancaires</th><th>Impôts</th><th>Net en poche</th></tr></thead>
+          <thead><tr><th>Horizon</th><th>Versé</th><th>Valeur brute</th><th>Frais bancaires</th><th>Impôts</th><th>Net en poche</th><th>Gain net</th></tr></thead>
           <tbody id="proj-rows"></tbody>
         </table>
       </div>
@@ -568,6 +572,12 @@ function projInputs(pf, S){
 }
 let projChart;
 
+/** Net in hand compared with the money deposited: the "am I winning?" line. */
+function resultLine(net, deposits){
+  const diff = net - deposits, up = diff >= 0;
+  return `<div class="result ${up ? 'up' : 'down'}"><span>${up ? 'Gagnant' : 'Perdant'} ${up ? '\u25b2' : '\u25bc'}<small>par rapport aux ${eur(deposits)} vers\u00e9s</small></span><span>${sEur(diff)} (${pct(deposits ? diff / deposits : 0)})</span></div>`;
+}
+
 function renderCashflow(){
   const { data, calc, pf } = { data: STATE.data, calc: STATE.calc, pf: STATE.pf };
   const S = pfSettings(data, pf);
@@ -582,7 +592,8 @@ function renderCashflow(){
     (now.closure ? line('Frais de clôture', '−' + eur(now.closure), '', 'neg-line') : '') +
     line(S.isPEA ? 'Gain imposable' : 'Plus-value imposable', sEur(now.gain), S.isPEA ? `après frais, moins ${eur(st.deposits)} versés` : `prix de vente moins prix de revient (${eur(st.basis)})`) +
     line('Impôts', now.tax ? '−' + eur(now.tax) : eur(0), now.gain > 0 ? now.rateLabel : 'aucun impôt sur une moins-value', 'neg-line') +
-    line('Net en poche', eur(now.net), '', 'total');
+    line('Net en poche', eur(now.net), '', 'total') +
+    resultLine(now.net, st.deposits);
 
   const custody = (st.lines.reduce((s,v)=>s+v,0)) * S.custody.pct + S.custody.line * nOrders;
   const notes = [];
@@ -615,7 +626,8 @@ function renderProjection(){
     <td><b>${p.years} ans</b><small style="display:block;color:var(--dim)">${p.date.getUTCFullYear()}</small></td>
     <td>${eur(p.deposits)}</td><td>${eur(p.gross)}</td>
     <td class="neg">−${eur(p.fees)}</td><td class="neg">−${eur(p.tax)}</td>
-    <td class="net">${eur(p.net)}</td></tr>`).join('');
+    <td class="net">${eur(p.net)}</td>
+    <td class="${p.net >= p.deposits ? 'pos' : 'neg'}"><b>${sEur(p.net - p.deposits)}</b><small style="display:block;opacity:.8">${pct(p.deposits ? (p.net - p.deposits) / p.deposits : 0)}</small></td></tr>`).join('');
   if(projChart) projChart.destroy();
   projChart = new Chart(document.getElementById('proj-chart'), {
     type:'bar',
