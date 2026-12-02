@@ -377,8 +377,14 @@ function compute(D, pf){
     prices.push(r);
   }
   // Forward-fill missing prices with the last known value.
+  // Assets without market prices (e.g. parts sociales) use their live price or last purchase price.
+  const fallback = {};
+  assets.forEach(a => {
+    const last = D.transactions.filter(t => t.ticker === a.ticker).slice(-1)[0];
+    fallback[a.ticker] = a.live || (last ? last.price : null);
+  });
   const lastSeen = {};
-  prices.forEach(r => { [...tickers,'BENCH'].forEach(t => { if(r[t]==null) r[t]=lastSeen[t]; else lastSeen[t]=r[t]; }); });
+  prices.forEach(r => { [...tickers,'BENCH'].forEach(t => { if(r[t]==null) r[t] = lastSeen[t] != null ? lastSeen[t] : fallback[t]; else lastSeen[t]=r[t]; }); });
 
   const txs = transactions.slice().sort((x,y) => x.date - y.date);
   const amount = t => (t.type==='Vente' ? -1 : 1) * t.qty * t.price + t.fees;
@@ -408,7 +414,7 @@ function compute(D, pf){
     const bq = buys.reduce((s,t)=>s+t.qty,0), bc = buys.reduce((s,t)=>s+amount(t),0);
     const q = mine.reduce((s,t)=>s+(t.type==='Vente'?-1:1)*t.qty,0);
     const pru = bq ? bc/bq : 0;
-    const price = a.live || lastSeen[a.ticker] || 0;
+    const price = a.live || lastSeen[a.ticker] || fallback[a.ticker] || 0;
     const value = q * price, cost = q * pru;
     return { ...a, q, pru, price, value, cost, pv: value - cost, perf: cost ? (value-cost)/cost : 0 };
   }).filter(p => p.q > 0.000001).sort((x,y) => y.value - x.value);
@@ -524,9 +530,10 @@ const orderFee = (amount, f) => amount <= 0 ? 0 :
 
 /** What is left in hand after selling every line (one order per line), closing fees and tax. */
 function liquidate(st, S, date){
-  const titres = st.lines.reduce((s, v) => s + v, 0);
+  const titres = st.lines.reduce((s, l) => s + l.v, 0);
   const gross = titres + st.cash;
-  const sellFees = st.lines.reduce((s, v) => s + orderFee(v, S.fee), 0);
+  // Parts sociales are redeemed at face value by the bank: no brokerage order.
+  const sellFees = st.lines.reduce((s, l) => s + (l.fixed ? 0 : orderFee(l.v, S.fee)), 0);
   const proceeds = gross - sellFees - S.closure;
   let gain, rate, rateLabel;
   if(S.isPEA){
@@ -542,17 +549,21 @@ function liquidate(st, S, date){
   return { gross, sellFees, closure: S.closure, gain, rate, rateLabel, tax, net: proceeds - tax };
 }
 
+const isFixedValue = p => /parts? sociales?/i.test(p.cat || '');
+
 function currentState(D, calc, pf){
   const deps = (D.deposits || []).filter(d => d.pf === pf);
   const deposits = deps.length ? deps.reduce((s, d) => s + d.amount, 0) : calc.cost + calc.cash;
-  return { lines: calc.positions.map(p => p.value), basis: calc.cost, deposits, cash: calc.cash, hasDeposits: deps.length > 0 };
+  return { lines: calc.positions.map(p => ({ v: p.value, fixed: isFixedValue(p) })), basis: calc.cost, deposits, cash: calc.cash, hasDeposits: deps.length > 0 };
 }
 
 /** Month-by-month simulation: growth, monthly contribution (one order), yearly custody fees. */
 function project(st, S, years, r, monthly){
-  const total0 = st.lines.reduce((s, v) => s + v, 0);
-  const w = total0 > 0 ? st.lines.map(v => v / total0) : [1];
-  const lines = Math.max(1, st.lines.length);
+  // Market lines grow at the assumed return; fixed-value lines (parts sociales) stay flat.
+  const market = st.lines.filter(l => !l.fixed), fixed = st.lines.filter(l => l.fixed);
+  const total0 = market.reduce((s, l) => s + l.v, 0);
+  const w = total0 > 0 ? market.map(l => l.v / total0) : [1];
+  const lines = Math.max(1, market.length);
   const rm = Math.pow(1 + r, 1/12) - 1;
   let V = total0, basis = st.basis, deposits = st.deposits, fees = 0;
   for(let m = 1; m <= years * 12; m++){
@@ -561,7 +572,7 @@ function project(st, S, years, r, monthly){
     if(m % 12 === 0){ const c = V * S.custody.pct + S.custody.line * lines; V -= c; fees += c; }
   }
   const date = new Date(Date.now() + years * YEAR_MS);
-  const liq = liquidate({ lines: w.map(x => V * x), basis, deposits, cash: st.cash }, S, date);
+  const liq = liquidate({ lines: w.map(x => ({ v: V * x, fixed: false })).concat(fixed), basis, deposits, cash: st.cash }, S, date);
   return { years, date, deposits: deposits + 0, ...liq, fees: fees + liq.sellFees + liq.closure };
 }
 
@@ -583,7 +594,7 @@ function renderCashflow(){
   const S = pfSettings(data, pf);
   const st = currentState(data, calc, pf);
   const now = liquidate(st, S, new Date());
-  const nOrders = st.lines.length;
+  const nOrders = st.lines.filter(l => !l.fixed).length;
   const feeDesc = S.fee.fixe ? `${eur(S.fee.fixe)} jusqu'à ${eur(S.fee.seuil)}, ${nf2.format(S.fee.pct*100)} % au-delà` : `${nf2.format(S.fee.pct*100)} % par ordre`;
   const line = (label, value, sub, cls='') => `<div class="${cls}"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span><span>${value}</span></div>`;
   document.getElementById('cf-now').innerHTML =
@@ -595,7 +606,7 @@ function renderCashflow(){
     line('Net en poche', eur(now.net), '', 'total') +
     resultLine(now.net, st.deposits);
 
-  const custody = (st.lines.reduce((s,v)=>s+v,0)) * S.custody.pct + S.custody.line * nOrders;
+  const custody = st.lines.filter(l => !l.fixed).reduce((s, l) => s + l.v, 0) * S.custody.pct + S.custody.line * nOrders;
   const notes = [];
   if(S.isPEA && S.open){
     const five = new Date(S.open.getTime()); five.setUTCFullYear(five.getUTCFullYear() + 5);
