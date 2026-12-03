@@ -103,6 +103,10 @@ const KEY_STORAGE = 'pea-tracker.api-key';
   .wf .result span:first-child small{color:inherit;opacity:.75;font-weight:600}
   .cf-note{color:var(--dim);font-size:11.5px;margin-top:12px;line-height:1.5}
   .proj-inputs{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .proj-bar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px}
+  .proj-bar .seg button{padding:6px 10px}
+  .proj-bar .infl{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12.5px;cursor:pointer}
+  .proj-bar .infl input{accent-color:var(--accent)}
   .proj-inputs label{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12.5px;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:5px 10px}
   .proj-inputs input{width:64px;background:transparent;border:0;color:var(--text);font:700 13px Manrope,system-ui,sans-serif;text-align:right;outline:none}
   .proj-chart{position:relative;height:190px;margin-top:16px}
@@ -220,9 +224,15 @@ const KEY_STORAGE = 'pea-tracker.api-key';
           <label>Versement <input id="proj-m" type="number" step="10" min="0"> €/mois</label>
         </div>
       </div>
+      <div class="proj-bar">
+        <div class="seg" id="proj-scen">
+          <button data-r="4">Prudent 4 %</button><button data-r="5.5">Central 5,5 %</button><button data-r="7">Optimiste 7 %</button>
+        </div>
+        <label class="infl"><input type="checkbox" id="proj-infl"> En euros d'aujourd'hui (inflation 2 %/an)</label>
+      </div>
       <div class="table-scroll">
         <table id="proj-table">
-          <thead><tr><th>Horizon</th><th>Versé</th><th>Valeur brute</th><th>Frais bancaires</th><th>Impôts</th><th>Net en poche</th><th>Gain net</th></tr></thead>
+          <thead><tr><th>Horizon</th><th>Versé</th><th>Valeur brute</th><th>Frais de vente</th><th>Impôts</th><th>Net en poche</th><th>Gain net</th></tr></thead>
           <tbody id="proj-rows"></tbody>
         </table>
       </div>
@@ -573,7 +583,8 @@ function project(st, S, years, r, monthly){
   }
   const date = new Date(Date.now() + years * YEAR_MS);
   const liq = liquidate({ lines: w.map(x => ({ v: V * x, fixed: false })).concat(fixed), basis, deposits, cash: st.cash }, S, date);
-  return { years, date, deposits: deposits + 0, ...liq, fees: fees + liq.sellFees + liq.closure };
+  // paidFees: brokerage on monthly orders + custody fees, already taken out of the gross value along the way.
+  return { years, date, deposits: deposits + 0, ...liq, saleFees: liq.sellFees + liq.closure, paidFees: fees };
 }
 
 const PROJ_KEY = 'holdings-watch.projection.';
@@ -631,12 +642,21 @@ function renderProjection(){
   const r = (num(document.getElementById('proj-r').value) || 0) / 100;
   const m = Math.max(0, num(document.getElementById('proj-m').value) || 0);
   try { localStorage.setItem(PROJ_KEY + pf, JSON.stringify({ r: +(r*100).toFixed(2), m })); } catch(e){}
-  const rows = [5, 10, 15, 20].map(y => project(st, S, y, r, m));
+  const infl = document.getElementById('proj-infl').checked;
+  const INFLATION = num(data.raw && data.raw.inflation) || 0.02;
+  // In "today's euros" mode every amount is divided by the cumulated inflation of its horizon.
+  const rows = [5, 10, 15, 20].map(y => {
+    const p = project(st, S, y, r, m);
+    const d = infl ? Math.pow(1 + INFLATION, y) : 1;
+    ['deposits','gross','saleFees','paidFees','tax','net'].forEach(key => p[key] /= d);
+    return p;
+  });
+  document.querySelectorAll('#proj-scen button').forEach(b => b.classList.toggle('on', Math.abs(+b.dataset.r - r*100) < 1e-9));
   const k = v => Math.abs(v) >= 1000 ? new Intl.NumberFormat('fr-FR').format(Math.round(v/1000)) + ' k€' : Math.round(v) + ' €';
   document.getElementById('proj-rows').innerHTML = rows.map(p => `<tr>
     <td><b>${p.years} ans</b><small style="display:block;color:var(--dim)">${p.date.getUTCFullYear()}</small></td>
     <td>${eur(p.deposits)}</td><td>${eur(p.gross)}</td>
-    <td class="neg">−${eur(p.fees)}</td><td class="neg">−${eur(p.tax)}</td>
+    <td class="neg">−${eur(p.saleFees)}<small style="display:block;color:var(--dim)">+ ${eur(p.paidFees)} d\u00e9j\u00e0 pay\u00e9s</small></td><td class="neg">−${eur(p.tax)}</td>
     <td class="net">${eur(p.net)}</td>
     <td class="${p.net >= p.deposits ? 'pos' : 'neg'}"><b>${sEur(p.net - p.deposits)}</b><small style="display:block;opacity:.8">${pct(p.deposits ? (p.net - p.deposits) / p.deposits : 0)}</small></td></tr>`).join('');
   if(projChart) projChart.destroy();
@@ -653,7 +673,9 @@ function renderProjection(){
   });
   const fees = S.custody.pct || S.custody.line ? `, droits de garde ${nf2.format(S.custody.pct*100)} % + ${eur(S.custody.line)} par ligne et par an` : '';
   document.getElementById('proj-note').textContent =
-    `Hypothèses : rendement constant de ${nf2.format(r*100)} %/an, ${eur(m)} versés chaque mois en un ordre (frais de courtage inclus)${fees}, liquidités inchangées, fiscalité 2026. Montants en euros courants, sans inflation. Une projection n'est pas une prévision.`;
+    `Net en poche = valeur brute \u2212 frais de vente \u2212 imp\u00f4ts. Les frais \u00ab d\u00e9j\u00e0 pay\u00e9s \u00bb (courtage des versements mensuels, droits de garde) sont pr\u00e9lev\u00e9s chaque ann\u00e9e et donc d\u00e9j\u00e0 d\u00e9duits de la valeur brute. ` +
+    `Hypoth\u00e8ses : rendement constant de ${nf2.format(r*100)} %/an (en r\u00e9alit\u00e9 tr\u00e8s variable d'une ann\u00e9e \u00e0 l'autre), ${eur(m)} vers\u00e9s chaque mois en un ordre${fees}, liquidit\u00e9s inchang\u00e9es, fiscalit\u00e9 2026. ` +
+    (infl ? `Montants divis\u00e9s par l'inflation cumul\u00e9e (${nf2.format(INFLATION*100)} %/an) : pouvoir d'achat d'aujourd'hui. ` : 'Montants en euros courants, sans inflation. ') + `Une projection n'est pas une pr\u00e9vision.`;
 }
 
 const REGION_COLORS = {
@@ -862,7 +884,12 @@ document.getElementById('tabs').addEventListener('click', e => {
   selectPortfolio(b.dataset.pf);
 });
 window.addEventListener('hashchange', () => { const id = pfFromHash(); if(id !== STATE.pf && STATE.data) selectPortfolio(id); });
-['proj-r','proj-m'].forEach(id => document.getElementById(id).addEventListener('input', () => { if(STATE.data) renderProjection(); }));
+['proj-r','proj-m','proj-infl'].forEach(id => document.getElementById(id).addEventListener(id === 'proj-infl' ? 'change' : 'input', () => { if(STATE.data) renderProjection(); }));
+document.getElementById('proj-scen').addEventListener('click', e => {
+  const b = e.target.closest('button'); if(!b || !STATE.data) return;
+  document.getElementById('proj-r').value = b.dataset.r;
+  renderProjection();
+});
 document.getElementById('refresh').addEventListener('click', load);
 load();
 </script>
