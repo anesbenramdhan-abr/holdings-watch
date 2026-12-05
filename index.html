@@ -23,6 +23,7 @@ const CONFIG = {
   PORTFOLIOS: [
     { id: 'PEA',  label: 'PEA — ANAS' },
     { id: 'CTO',  label: 'CTO' },
+    { id: 'LIVRETA', label: 'Épargne — Livret A', kind: 'savings' },
     { id: 'IMMO', label: 'Immobilier', soon: true }
   ],
   DEFAULT_PORTFOLIO: 'PEA',
@@ -170,6 +171,7 @@ const KEY_STORAGE = 'pea-tracker.api-key';
 
   <div class="banner" id="banner"></div>
 
+  <div id="market-view">
   <section class="kpis">
     <div class="card kpi"><div class="top">Valeur du portefeuille<span class="ico">€</span></div><div class="val" id="k-val">–</div><div class="foot" id="k-val-sub"></div></div>
     <div class="card kpi"><div class="top">+/- value<span class="ico">↗</span></div><div class="val" id="k-pv">–</div><div class="foot" id="k-pv-sub"></div></div>
@@ -266,6 +268,23 @@ const KEY_STORAGE = 'pea-tracker.api-key';
     </div>
   </section>
 
+  </div>
+
+  <div id="savings-view" style="display:none">
+    <section class="kpis" id="sv-kpis"></section>
+    <section class="grid2">
+      <div class="card">
+        <div><h2>Historique de l'épargne</h2><div class="desc">Solde de chaque Livret A et total, relevé chaque mois</div></div>
+        <div class="chart-box" style="margin-top:18px"><canvas id="sv-chart"></canvas></div>
+      </div>
+      <div class="card">
+        <h2>Intérêts</h2><div class="desc" id="sv-rate"></div>
+        <div class="wf" id="sv-interest"></div>
+        <div class="cf-note" id="sv-note"></div>
+      </div>
+    </section>
+  </div>
+
   <footer>Données : Google Sheet privé « Holdings Watch » (via Apps Script), cours GOOGLEFINANCE et Yahoo Finance. Performances calculées hors liquidités, pondérées dans le temps (versements neutralisés).</footer>
 </div>
 
@@ -330,7 +349,13 @@ async function loadSheet(){
   const deposits = (tabs.Versements || []).filter(v => v.Date && v.Portefeuille).map(v => ({
     date: toDate(v.Date), pf: String(v.Portefeuille).trim().toUpperCase(), amount: num(v['Montant (€)']) || 0
   }));
-  return { assets, transactions, prices, exposures, deposits, raw: P,
+  const savings = (tabs['Livret A'] || []).filter(r => r.Date && r.Titulaire).map(r => ({
+    date: toDate(r.Date), who: String(r.Titulaire).trim(), balance: num(r['Solde (€)']) || 0
+  })).sort((a, b) => a.date - b.date);
+  const savingsRates = (tabs['Taux Livret A'] || []).filter(r => r.Date).map(r => {
+    const t = num(r.Taux) || 0; return { date: toDate(r.Date), rate: t > 0.2 ? t / 100 : t };
+  }).sort((a, b) => a.date - b.date);
+  return { assets, transactions, prices, exposures, deposits, raw: P, savings, savingsRates,
     params: { titre: 'Holdings Watch', bench: P.benchmark_nom || 'MSCI World', cash: cashByPortfolio(P) } };
 }
 
@@ -492,8 +517,13 @@ let chart, donut;
 function render(){
   const { data, calc } = STATE;
   document.getElementById('title').textContent = data.params.titre;
-  const pfLabel = (CONFIG.PORTFOLIOS.find(p => p.id === STATE.pf) || {}).label || '';
+  const pfConf = CONFIG.PORTFOLIOS.find(p => p.id === STATE.pf) || {};
+  const pfLabel = pfConf.label || '';
   document.title = data.params.titre + ' · ' + pfLabel;
+  const savingsMode = pfConf.kind === 'savings';
+  document.getElementById('market-view').style.display = savingsMode ? 'none' : '';
+  document.getElementById('savings-view').style.display = savingsMode ? '' : 'none';
+  if(savingsMode){ renderSavings(); return; }
   const bn = data.params.bench;
   document.getElementById('mode-bench').textContent = 'Portefeuille vs ' + bn;
 
@@ -676,6 +706,91 @@ function renderProjection(){
     `Net en poche = valeur brute \u2212 frais de vente \u2212 imp\u00f4ts. Les frais \u00ab d\u00e9j\u00e0 pay\u00e9s \u00bb (courtage des versements mensuels, droits de garde) sont pr\u00e9lev\u00e9s chaque ann\u00e9e et donc d\u00e9j\u00e0 d\u00e9duits de la valeur brute. ` +
     `Hypoth\u00e8ses : rendement constant de ${nf2.format(r*100)} %/an (en r\u00e9alit\u00e9 tr\u00e8s variable d'une ann\u00e9e \u00e0 l'autre), ${eur(m)} vers\u00e9s chaque mois en un ordre${fees}, liquidit\u00e9s inchang\u00e9es, fiscalit\u00e9 2026. ` +
     (infl ? `Montants divis\u00e9s par l'inflation cumul\u00e9e (${nf2.format(INFLATION*100)} %/an) : pouvoir d'achat d'aujourd'hui. ` : 'Montants en euros courants, sans inflation. ') + `Une projection n'est pas une pr\u00e9vision.`;
+}
+
+/* ---------- Savings (Livret A) ---------- */
+const HOLDER_COLORS = ['#6c63ff', '#f2a541', '#4cc9f0', '#ef5a6f'];
+let svChart;
+
+/** Latest balance of a holder on a date (null before the first statement). */
+const balanceAt = (recs, d) => { let b = null; recs.forEach(r => { if(r.date <= d) b = r; }); return b; };
+const rateAt = (rates, d) => { let r = rates[0] ? rates[0].rate : 0; rates.forEach(x => { if(x.date <= d) r = x.rate; }); return r; };
+
+/**
+ * Interest credited on 31/12 of `year`, quinzaine rule: each half-month (1st-15th, 16th-end)
+ * earns balance x rate / 24. Before the first statement the first known balance is assumed.
+ */
+function livretInterest(recs, rates, year){
+  let total = 0, assumed = false;
+  for(let q = 0; q < 24; q++){
+    const start = new Date(Date.UTC(year, q >> 1, q % 2 ? 16 : 1));
+    let rec = balanceAt(recs, start);
+    if(!rec){ rec = recs[0]; assumed = true; }
+    total += rec.balance * rateAt(rates, start) / 24;
+  }
+  return { interest: total, assumed };
+}
+
+function renderSavings(){
+  const { savings = [], savingsRates = [], raw = {} } = STATE.data;
+  const plafond = num(raw.plafond_livret_a) || 22950;
+  const holders = [...new Set(savings.map(r => r.who))];
+  const kpis = document.getElementById('sv-kpis');
+  if(!holders.length){
+    kpis.innerHTML = '<div class="card" style="grid-column:1/-1;color:var(--muted)">Aucun solde dans l’onglet <b>Livret A</b> du Google Sheet.</div>';
+    document.getElementById('sv-interest').innerHTML = ''; return;
+  }
+  const now = new Date(), year = now.getUTCFullYear();
+  const rateNow = rateAt(savingsRates, now);
+  const lastRate = savingsRates.filter(x => x.date <= now).slice(-1)[0];
+  const per = holders.map((who, i) => {
+    const recs = savings.filter(r => r.who === who);
+    const last = recs[recs.length - 1];
+    return { who, color: HOLDER_COLORS[i % HOLDER_COLORS.length], recs, last,
+             year: livretInterest(recs, savingsRates, year), next12: last.balance * rateNow };
+  });
+  const total = per.reduce((s, p) => s + p.last.balance, 0);
+  const totYear = per.reduce((s, p) => s + p.year.interest, 0);
+  const tot12 = per.reduce((s, p) => s + p.next12, 0);
+
+  const card = (title, ico, val, foot) => `<div class="card kpi"><div class="top">${title}<span class="ico">${ico}</span></div><div class="val">${val}</div><div class="foot">${foot}</div></div>`;
+  kpis.innerHTML = per.map(p => card(`Livret A — ${p.who}`, '€', eur(p.last.balance),
+      `${nf2.format(p.last.balance / plafond * 100)} % du plafond · au ${fmtDate(p.last.date)}`)).join('') +
+    card('Épargne totale', 'Σ', eur(total), `${holders.length} livrets · taux ${nf2.format(rateNow*100)} %`) +
+    card(`Intérêts ${year}`, '↗', '+' + eur(totYear), `crédités le 31/12/${year} · estimation`);
+
+  // History: one line per holder plus the total, on the union of statement dates.
+  const dates = [...new Set(savings.map(r => iso(r.date)))].sort();
+  const pts = dates.map(ds => { const d = new Date(ds + 'T00:00:00Z');
+    const vals = per.map(p => { const b = balanceAt(p.recs, d); return b ? b.balance : 0; });
+    return { ds, vals, total: vals.reduce((a, b) => a + b, 0) }; });
+  const label = ds => { const d = new Date(ds + 'T00:00:00Z'); return d.getUTCDate() + ' ' + MONTHS_FR[d.getUTCMonth()] + ' ' + String(d.getUTCFullYear()).slice(2); };
+  if(svChart) svChart.destroy();
+  svChart = new Chart(document.getElementById('sv-chart'), {
+    type: 'line',
+    data: { labels: pts.map(p => label(p.ds)), datasets: [
+      ...per.map((p, i) => ({ label: p.who, data: pts.map(x => x.vals[i]), borderColor: p.color, backgroundColor: p.color, tension: .3, pointRadius: 4, borderWidth: 2 })),
+      { label: 'Total', data: pts.map(x => x.total), borderColor: '#3fb68b', backgroundColor: '#3fb68b', borderDash: [5, 4], tension: .3, pointRadius: 4, borderWidth: 2 } ] },
+    options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { labels: { color: '#8a90a8', boxWidth: 10, font: { family: 'Manrope', size: 11 } } },
+                 tooltip: { callbacks: { label: c => ` ${c.dataset.label} : ${eur(c.parsed.y)}` } } },
+      scales: { x: { grid: { display: false }, ticks: { color: '#8a90a8' } },
+                y: { beginAtZero: true, grid: { color: '#23283d' }, ticks: { color: '#5d637c', callback: v => new Intl.NumberFormat('fr-FR').format(v) + ' €' } } } }
+  });
+
+  document.getElementById('sv-rate').textContent = lastRate
+    ? `Taux actuel ${nf2.format(rateNow*100)} % net d'impôt depuis le ${fmtDate(lastRate.date)} · révisé le 1er février et le 1er août`
+    : 'Taux non renseigné (onglet Taux Livret A)';
+  const line = (l, v, sub, cls='') => `<div class="${cls}"><span>${l}${sub ? `<small>${sub}</small>` : ''}</span><span>${v}</span></div>`;
+  document.getElementById('sv-interest').innerHTML =
+    per.map(p => line(`${p.who} — intérêts ${year}`, '+' + eur(p.year.interest), `${eur(p.next12)} sur 12 mois au taux actuel`)).join('') +
+    line(`Total intérêts ${year}`, '+' + eur(totYear), `crédités sur les livrets le 31/12/${year}`, 'total') +
+    line('Sur les 12 prochains mois', '+' + eur(tot12), `au taux actuel de ${nf2.format(rateNow*100)} %, soldes inchangés`);
+  const assumed = per.some(p => p.year.assumed);
+  document.getElementById('sv-note').innerHTML =
+    'Calcul par quinzaines : chaque demi-mois rapporte solde × taux / 24. Un versement compte à partir de la quinzaine suivante. Intérêts exonérés d’impôt et de prélèvements sociaux. ' +
+    (assumed ? `Le suivi commençant en cours d'année, le solde du premier relevé est supposé constant depuis le 1er janvier ${year} : le montant réel peut différer. ` : '') +
+    `Plafond des versements : ${eur(plafond)} par livret.`;
 }
 
 const REGION_COLORS = {
