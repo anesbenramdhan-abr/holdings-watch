@@ -24,6 +24,7 @@ const CONFIG = {
     { id: 'PEA',  label: 'PEA — Anas' },
     { id: 'PEA_YASMINE', label: 'PEA — Yasmine', fees: 'PEA' },
     { id: 'CTO',  label: 'CTO — Enfants' },
+    { id: 'CRYPTO_ANAS', label: 'Crypto — Anas', kind: 'crypto' },
     { id: 'LIVRETA', label: 'Épargne — Livret A', kind: 'savings' },
     { id: 'IMMO', label: 'Immobilier', soon: true }
   ],
@@ -567,6 +568,8 @@ function pfSettings(D, pf){
   const gg = (k, def) => { const v = num(P[k]); return v == null ? def : v; };
   return {
     isPEA: pf.startsWith('PEA'),
+    isCrypto: (CONFIG.PORTFOLIOS.find(p => p.id === pf) || {}).kind === 'crypto',
+    cryptoThreshold: gg('seuil_cessions_crypto', 305),
     open: P['date_ouverture_' + id] ? toDate(P['date_ouverture_' + id]) : null,
     fee: { pct: g('frais_ordre_pct', 0), fixe: g('frais_ordre_fixe', 0), seuil: g('frais_ordre_seuil', 0), min: g('frais_ordre_min', 0) },
     closure: g('frais_cloture', 0),
@@ -593,10 +596,13 @@ function liquidate(st, S, date){
     rate = old ? S.ps : S.pfu;
     rateLabel = old ? `prélèvements sociaux ${nf2.format(S.ps*100)} % (PEA de plus de 5 ans)` : `flat tax ${nf2.format(S.pfu*100)} % (PEA de moins de 5 ans)`;
   } else {
-    gain = titres - sellFees - st.basis;   // CTO: sale price minus cost price (purchase fees included)
+    gain = titres - sellFees - st.basis;   // CTO / crypto: sale price minus cost price (purchase fees included)
     rate = S.pfu; rateLabel = `flat tax ${nf2.format(S.pfu*100)} %`;
+    // Crypto: no tax when the year's total sales stay under 305 \u20ac (art. 150 VH bis CGI).
+    if(S.isCrypto && titres <= S.cryptoThreshold){ rate = 0; rateLabel = `exon\u00e9r\u00e9 : ventes de l'ann\u00e9e \u2264 ${eur(S.cryptoThreshold)}`; }
   }
   const tax = Math.max(0, gain) * rate;
+  if(gain > 0 && !rate) rateLabel = rateLabel || 'exon\u00e9r\u00e9';
   return { gross, sellFees, closure: S.closure, gain, rate, rateLabel, tax, net: proceeds - tax };
 }
 
@@ -652,7 +658,7 @@ function renderCashflow(){
   document.getElementById('cf-now').innerHTML =
     line('Valeur brute', eur(now.gross), `titres ${eur(now.gross - st.cash)} + liquidités ${eur(st.cash)}`) +
     line('Frais de vente', '−' + eur(now.sellFees), `${nOrders} ordre${nOrders>1?'s':''} · ${feeDesc}`, 'neg-line') +
-    (now.closure ? line('Frais de clôture', '−' + eur(now.closure), '', 'neg-line') : '') +
+    (now.closure ? line(S.isCrypto ? 'Frais de retrait vers la banque' : 'Frais de clôture', '−' + eur(now.closure), '', 'neg-line') : '') +
     line(S.isPEA ? 'Gain imposable' : 'Plus-value imposable', sEur(now.gain), S.isPEA ? `après frais, moins ${eur(st.deposits)} versés` : `prix de vente moins prix de revient (${eur(st.basis)})`) +
     line('Impôts', now.tax ? '−' + eur(now.tax) : eur(0), now.gain > 0 ? now.rateLabel : 'aucun impôt sur une moins-value', 'neg-line') +
     line('Net en poche', eur(now.net), '', 'total') +
@@ -806,7 +812,7 @@ function renderSavings(){
 
 const REGION_COLORS = {
   'Amérique du Nord':'#6c63ff', 'Europe':'#3fb68b', 'Asie-Pacifique':'#f2a541',
-  'Amérique latine':'#4cc9f0', 'Moyen-Orient & Afrique':'#ef5a6f', 'Autres':'#8a90a8', 'Non renseigné':'#3a3f57'
+  'Amérique latine':'#4cc9f0', 'Crypto':'#f7931a', 'Moyen-Orient & Afrique':'#ef5a6f', 'Autres':'#8a90a8', 'Non renseigné':'#3a3f57'
 };
 const regionColor = r => REGION_COLORS[r] || '#b388ff';
 
@@ -937,7 +943,7 @@ function renderTable(){
     <tr>
       <td><div class="asset"><span class="badge" style="background:${p.color}">${p.ticker.slice(0,5)}</span><div>${p.nom}<small>${p.isin}</small></div></div></td>
       <td>${p.cat}</td>
-      <td>${nfq.format(p.q)}</td>
+      <td>${p.q < 1 ? new Intl.NumberFormat('fr-FR',{maximumFractionDigits:8}).format(p.q) : nfq.format(p.q)}</td>
       <td>${eur(p.pru)}</td>
       <td>${eur(p.price)}</td>
       <td><b>${eur(p.value)}</b></td>
