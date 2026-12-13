@@ -22,7 +22,8 @@ const CONFIG = {
   // One tab per portfolio. "soon" tabs are shown but not clickable yet.
   PORTFOLIOS: [
     { id: 'PEA',  label: 'PEA — ANAS' },
-    { id: 'CTO',  label: 'CTO' },
+    { id: 'PEA_YASMINE', label: 'PEA — Yasmine', fees: 'PEA' },
+    { id: 'CTO',  label: 'CTO — Enfants' },
     { id: 'LIVRETA', label: 'Épargne — Livret A', kind: 'savings' },
     { id: 'IMMO', label: 'Immobilier', soon: true }
   ],
@@ -172,6 +173,7 @@ const KEY_STORAGE = 'pea-tracker.api-key';
   <div class="banner" id="banner"></div>
 
   <div id="market-view">
+  <div class="banner" id="pf-empty"></div>
   <section class="kpis">
     <div class="card kpi"><div class="top">Valeur du portefeuille<span class="ico">€</span></div><div class="val" id="k-val">–</div><div class="foot" id="k-val-sub"></div></div>
     <div class="card kpi"><div class="top">+/- value<span class="ico">↗</span></div><div class="val" id="k-pv">–</div><div class="foot" id="k-pv-sub"></div></div>
@@ -320,6 +322,9 @@ const num = v => {
 };
 const toDate = v => v instanceof Date ? v : (v ? new Date(String(v).slice(0,10)+'T00:00:00Z') : null);
 
+/** Portfolio name typed in the sheet -> portfolio id ("PEA Yasmine" -> "PEA_YASMINE"). */
+const pfKey = v => String(v).trim().toUpperCase().replace(/[\s\-\u2014]+/g, '_');
+
 async function loadSheet(){
   const tabs = await fetchTabs();
   const [actifs, tx, cours, params, expo] = ['Actifs','Transactions','Cours','Paramètres','Expositions'].map(n => tabs[n] || []);
@@ -333,7 +338,7 @@ async function loadSheet(){
     date: toDate(t.Date), ticker: String(t.Ticker).trim(),
     type: String(t.Type||'Achat').trim().toLowerCase().startsWith('v') ? 'Vente' : 'Achat',
     qty: num(t['Quantité'])||0, price: num(t['Prix unitaire (€)'])||0, fees: num(t['Frais (€)'])||0,
-    pf: String(t.Portefeuille || CONFIG.DEFAULT_PORTFOLIO).trim().toUpperCase()
+    pf: pfKey(t.Portefeuille || CONFIG.DEFAULT_PORTFOLIO)
   }));
   const tickers = assets.map(a => a.ticker);
   const prices = cours.filter(r => r.Date instanceof Date || r.Date).map(r => {
@@ -347,7 +352,7 @@ async function loadSheet(){
     region: String(e['Région'] || 'Autres').trim(), w: num(e.Poids) || 0, source: e.Source || ''
   }));
   const deposits = (tabs.Versements || []).filter(v => v.Date && v.Portefeuille).map(v => ({
-    date: toDate(v.Date), pf: String(v.Portefeuille).trim().toUpperCase(), amount: num(v['Montant (€)']) || 0
+    date: toDate(v.Date), pf: pfKey(v.Portefeuille), amount: num(v['Montant (€)']) || 0
   }));
   const savings = (tabs['Livret A'] || []).filter(r => r.Date && r.Titulaire).map(r => ({
     date: toDate(r.Date), who: String(r.Titulaire).trim(), balance: num(r['Solde (€)']) || 0
@@ -524,6 +529,10 @@ function render(){
   document.getElementById('market-view').style.display = savingsMode ? 'none' : '';
   document.getElementById('savings-view').style.display = savingsMode ? '' : 'none';
   if(savingsMode){ renderSavings(); return; }
+  const empty = !data.transactions.some(t => t.pf === STATE.pf) && !calc.cash;
+  const emptyBox = document.getElementById('pf-empty');
+  emptyBox.style.display = empty ? 'block' : 'none';
+  emptyBox.innerHTML = empty ? `Aucune donn\u00e9e pour <b>${pfLabel}</b> : ajoute ses achats dans l'onglet <b>Transactions</b> (colonne Portefeuille = \u00ab ${pfLabel.replace(' \u2014 ', ' ')} \u00bb), ses versements dans <b>Versements</b> et son solde esp\u00e8ces dans <b>Param\u00e8tres</b>.` : '';
   const bn = data.params.bench;
   document.getElementById('mode-bench').textContent = 'Portefeuille vs ' + bn;
 
@@ -552,16 +561,18 @@ const fmtDate = d => d.toLocaleDateString('fr-FR', { timeZone:'UTC' });
 /** Fees and tax settings of a portfolio, read from Paramètres (keys suffixed with _pea / _cto). */
 function pfSettings(D, pf){
   const P = D.raw || {}, id = pf.toLowerCase();
-  const g = (k, def) => { const v = num(P[k + '_' + id]); return v == null ? def : v; };
+  // Settings fall back to the bank's portfolio (e.g. both PEA are at Caisse d'Épargne).
+  const base = ((CONFIG.PORTFOLIOS.find(p => p.id === pf) || {}).fees || pf).toLowerCase();
+  const g = (k, def) => { let v = num(P[k + '_' + id]); if(v == null) v = num(P[k + '_' + base]); return v == null ? def : v; };
   const gg = (k, def) => { const v = num(P[k]); return v == null ? def : v; };
   return {
-    isPEA: pf === 'PEA',
+    isPEA: pf.startsWith('PEA'),
     open: P['date_ouverture_' + id] ? toDate(P['date_ouverture_' + id]) : null,
     fee: { pct: g('frais_ordre_pct', 0), fixe: g('frais_ordre_fixe', 0), seuil: g('frais_ordre_seuil', 0), min: g('frais_ordre_min', 0) },
     closure: g('frais_cloture', 0),
     custody: { pct: g('droits_garde_pct', 0), line: g('droits_garde_ligne', 0) },
     pfu: gg('taux_pfu', 0.314), ps: gg('taux_prelevements_sociaux', 0.186),
-    r: gg('rendement_annuel', 0.07), monthly: g('versement_mensuel', 0)
+    r: gg('rendement_annuel', 0.07), monthly: num(P['versement_mensuel_' + id]) || 0   // own plan only, no fallback
   };
 }
 /** Brokerage fee of one order: fixed fee up to the threshold, otherwise a percentage (with a minimum). */
@@ -603,7 +614,7 @@ function project(st, S, years, r, monthly){
   const market = st.lines.filter(l => !l.fixed), fixed = st.lines.filter(l => l.fixed);
   const total0 = market.reduce((s, l) => s + l.v, 0);
   const w = total0 > 0 ? market.map(l => l.v / total0) : [1];
-  const lines = Math.max(1, market.length);
+  const lines = market.length || (monthly > 0 ? 1 : 0);
   const rm = Math.pow(1 + r, 1/12) - 1;
   let V = total0, basis = st.basis, deposits = st.deposits, fees = 0;
   for(let m = 1; m <= years * 12; m++){
